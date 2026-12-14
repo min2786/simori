@@ -1,5 +1,5 @@
 ﻿/*
-  SIMOri (시모리) - SID MoGraph  v0.5.0
+  SIMOri (시모리) - SID MoGraph  v0.6.0
   3ds Max 2027 용. 엔진은 MAXScript, 프리셋 화면은 Max 내장 Qt(simori_ui.py). V-Ray 함수는 쓰지 않는다.
 
   설계 원칙
@@ -108,7 +108,7 @@ global SIMOri_detach
 global SIMOri_presetParams
 global SIMOri_trace = ""
 
-SIMOri_ver = "0.5.0"
+SIMOri_ver = "0.6.0"
 SIMOri_A_RIG = 827410001 -- 부품: 소속 ID
 SIMOri_A_TM = 827410002 -- 부품: 원래 트랜스폼
 SIMOri_A_HND = 827410003 -- 부품: 노드 핸들 (복제본 구분용)
@@ -1070,9 +1070,12 @@ fn SIMOri_pyAlive hs =
 )
 
 -- 씬스틸러 (V-Ray 씬 만들기) ------------------------------------------------
--- 만든 것은 모두 레이어 "SIMOri_씬" 에 넣는다. 지우기는 이 레이어만 지우고 배경을 되돌린다.
+-- 조절 중인 씬은 레이어 "SIMOri_씬" 에 있고, 오브젝트마다 사용자 속성 sim_live=true 를 단다.
+-- 확정하면 "SIMOri_씬_확정 …" 레이어로 옮기고 표시를 떼어 더는 바꾸거나 지우지 않는다.
+-- 지우기(확정 전)는 이 레이어만 지우고 배경·노출·렌더 설정·출력 크기를 만들기 전으로 돌린다.
 global SIMOri_scLayerName = "SIMOri_씬"
 global SIMOri_scEnvSaved
+global SIMOri_scRenderSaved
 fn SIMOri_scHasVRay = ((execute "VRayLight") != undefined)
 fn SIMOri_scLayer =
 (
@@ -1080,7 +1083,7 @@ fn SIMOri_scLayer =
 	if L == undefined do L = LayerManager.newLayerFromName SIMOri_scLayerName
 	L
 )
-fn SIMOri_scAdd n = ((SIMOri_scLayer()).addNode n; n)
+fn SIMOri_scAdd n = ((SIMOri_scLayer()).addNode n; setUserProp n "sim_live" true; n)
 fn SIMOri_scNodes =
 (
 	local L = LayerManager.getLayerFromName SIMOri_scLayerName
@@ -1088,9 +1091,31 @@ fn SIMOri_scNodes =
 	if L != undefined do L.nodes &arr
 	arr
 )
+fn SIMOri_scIsVRay = (matchPattern ((classOf renderers.current) as string) pattern:"V_Ray*" and not (matchPattern ((classOf renderers.current) as string) pattern:"*GPU*"))
+fn SIMOri_scPyIsVRay = (if SIMOri_scIsVRay() then "1" else "0")
+-- V-Ray(CPU) 렌더러로 바꾼다. 돌려주는 값 "1" 성공
+fn SIMOri_scSwitchVRay =
+(
+	local done = false
+	for c in RendererClass.classes while not done do
+	(
+		local nm = c as string
+		if (matchPattern nm pattern:"V_Ray*") and not (matchPattern nm pattern:"*GPU*") and not (matchPattern nm pattern:"*RT*") do
+		(
+			if SIMOri_scRenderSaved == undefined do SIMOri_scRenderSaved = #(renderers.current, renderWidth, renderHeight, undefined, undefined, undefined)
+			renderers.current = c()
+			done = true
+		)
+	)
+	if done then "1" else "0"
+)
 fn SIMOri_scSaveEnv =
 (
-	if SIMOri_scEnvSaved == undefined do SIMOri_scEnvSaved = #(backgroundColor, environmentMap, useEnvironmentMap)
+	if SIMOri_scEnvSaved == undefined do
+	(
+		local ex = try (SceneExposureControl.exposureControl) catch undefined
+		SIMOri_scEnvSaved = #(backgroundColor, environmentMap, useEnvironmentMap, ex)
+	)
 )
 fn SIMOri_scRestoreEnv =
 (
@@ -1099,31 +1124,96 @@ fn SIMOri_scRestoreEnv =
 		backgroundColor = SIMOri_scEnvSaved[1]
 		environmentMap = SIMOri_scEnvSaved[2]
 		useEnvironmentMap = SIMOri_scEnvSaved[3]
+		try (SceneExposureControl.exposureControl = SIMOri_scEnvSaved[4]) catch ()
 		SIMOri_scEnvSaved = undefined
 	)
 )
-fn SIMOri_scClear =
+-- 렌더 설정: Bucket, Min 1 / Max subdivs, 출력 크기
+fn SIMOri_scRender w h maxSub =
 (
-	local arr = SIMOri_scNodes()
+	local r = renderers.current
+	if SIMOri_scRenderSaved == undefined then
+		SIMOri_scRenderSaved = #(r, renderWidth, renderHeight, (try (r.imageSampler_type) catch undefined), (try (r.twoLevel_baseSubdivs) catch undefined), (try (r.twoLevel_fineSubdivs) catch undefined))
+	else if SIMOri_scRenderSaved[4] == undefined do
+	(
+		SIMOri_scRenderSaved[4] = try (r.imageSampler_type) catch undefined
+		SIMOri_scRenderSaved[5] = try (r.twoLevel_baseSubdivs) catch undefined
+		SIMOri_scRenderSaved[6] = try (r.twoLevel_fineSubdivs) catch undefined
+	)
+	local ok = true
+	try (r.imageSampler_type = 1) catch (ok = false)   -- 1 = Bucket
+	try (r.twoLevel_baseSubdivs = 1) catch ()
+	try (r.twoLevel_fineSubdivs = maxSub) catch (ok = false)
+	renderWidth = w
+	renderHeight = h
+	try (renderSceneDialog.update()) catch ()
+	if ok then "1" else "0"
+)
+fn SIMOri_scRestoreRender =
+(
+	local s = SIMOri_scRenderSaved
+	if s != undefined do
+	(
+		if renderers.current != s[1] do try (renderers.current = s[1]) catch ()
+		local r = renderers.current
+		if s[4] != undefined do try (r.imageSampler_type = s[4]) catch ()
+		if s[5] != undefined do try (r.twoLevel_baseSubdivs = s[5]) catch ()
+		if s[6] != undefined do try (r.twoLevel_fineSubdivs = s[6]) catch ()
+		renderWidth = s[2]
+		renderHeight = s[3]
+		try (renderSceneDialog.update()) catch ()
+		SIMOri_scRenderSaved = undefined
+	)
+)
+-- 조절 중인 씬만 지운다 (확정한 씬은 다른 레이어라 건드리지 않음)
+fn SIMOri_scClear restore =
+(
+	local arr = for o in SIMOri_scNodes() where (getUserProp o "sim_live") == true collect o
 	local n = arr.count
 	undo "SIMOri 씬" on
 	(
-		-- 타깃까지 같이 지운다
 		local more = #()
 		for o in arr where isValidNode o do (try (if o.target != undefined do append more o.target) catch ())
 		delete (for o in (arr + more) where isValidNode o collect o)
-		SIMOri_scRestoreEnv()
+		if restore do
+		(
+			SIMOri_scRestoreEnv()
+			SIMOri_scRestoreRender()
+		)
 	)
+	-- 4분할의 카메라 칸(오른쪽 위)은 Perspective 로
+	try (if viewport.numViews == 4 do (viewport.activeViewport = 2; viewport.setType #view_persp_user)) catch ()
 	redrawViews()
 	n as string
+)
+fn SIMOri_scConfirm sceneName =
+(
+	local arr = for o in SIMOri_scNodes() where (getUserProp o "sim_live") == true collect o
+	if arr.count == 0 then "0"
+	else
+	(
+		local base = "SIMOri_씬_확정 " + sceneName
+		local nm = base
+		local i = 1
+		while (LayerManager.getLayerFromName nm) != undefined do (i += 1; nm = base + " " + (i as string))
+		local L = LayerManager.newLayerFromName nm
+		for o in arr do
+		(
+			L.addNode o
+			setUserPropBuffer o ""
+		)
+		-- 이제 되돌릴 값은 버린다 (확정이므로)
+		SIMOri_scEnvSaved = undefined
+		SIMOri_scRenderSaved = undefined
+		(arr.count as string) + "|" + nm
+	)
 )
 -- 대상 크기: 선택한 형상(없으면 장면의 형상 전부). 시모리 씬 레이어는 뺀다
 fn SIMOri_scBBox =
 (
-	local L = LayerManager.getLayerFromName SIMOri_scLayerName
 	local pool = for o in (selection as array) where (SIMOri_usable o) collect o
 	if pool.count == 0 do pool = for o in geometry where (SIMOri_usable o) and not o.isHidden collect o
-	if L != undefined do pool = for o in pool where o.layer.name != SIMOri_scLayerName collect o
+	pool = for o in pool where not (matchPattern o.layer.name pattern:"SIMOri_씬*") collect o
 	if pool.count == 0 then ""
 	else
 	(
@@ -1146,8 +1236,16 @@ fn SIMOri_scAim n pos tgt =
 	m.row4 = pos
 	n.transform = m
 )
--- kind: "plane" | "sphere" | "dome"
-fn SIMOri_scLight kind pos tgt mult kelvin s0 s1 nm =
+fn SIMOri_scSetKelvin L k =
+(
+	if k > 0 do
+	(
+		try (L.color_mode = 1) catch ()
+		try (L.color_temperature = k) catch (try (L.temperature = k) catch ())
+	)
+)
+-- kind: "plane" | "sphere" | "dome".  mult·kelvin 은 기준값으로 저장해 두고 실시간 조절 때 곱한다
+fn SIMOri_scLight kind pos tgt mult kelvin s0 s1 nm bright kshift =
 (
 	local L = case kind of
 	(
@@ -1155,32 +1253,31 @@ fn SIMOri_scLight kind pos tgt mult kelvin s0 s1 nm =
 		"sphere": VRayLight type:2
 		default: VRayLight type:0
 	)
-	L.multiplier = mult
 	try (L.size0 = s0; L.size1 = s1) catch ()
-	if kelvin > 0 do
-	(
-		try (L.color_mode = 1) catch ()
-		try (L.color_temperature = kelvin) catch (try (L.temperature = kelvin) catch ())
-	)
 	try (L.invisible = true) catch ()
 	if kind == "dome" then L.pos = tgt else SIMOri_scAim L pos tgt
 	L.name = uniqueName ("SIMOri_" + nm)
 	SIMOri_scAdd L
+	setUserProp L "sim_mult" mult
+	setUserProp L "sim_k" kelvin
+	L.multiplier = mult * bright
+	if kelvin > 0 do SIMOri_scSetKelvin L (amax 1500 (amin 25000 (kelvin + kshift)))
 	"ok"
 )
-fn SIMOri_scSun pos tgt power =
+fn SIMOri_scSun pos tgt power bright =
 (
 	local t = Targetobject pos:tgt
 	local sun = VRaySun pos:pos target:t
-	try (sun.intensity_multiplier = power) catch ()
 	try (sun.size_multiplier = 3.0) catch ()
 	sun.name = uniqueName "SIMOri_태양"
 	t.name = sun.name + ".Target"
 	SIMOri_scAdd sun
 	SIMOri_scAdd t
+	setUserProp sun "sim_sun" power
+	try (sun.intensity_multiplier = power * bright) catch ()
 	SIMOri_scSaveEnv()
 	local sky = VRaySky()
-	try (sky.manual_sun_node = true; sky.sun_node = sun; sky.sun_intensity_multiplier = power) catch ()
+	try (sky.manual_sun_node = true; sky.sun_node = sun; sky.sun_intensity_multiplier = power * bright) catch ()
 	environmentMap = sky
 	useEnvironmentMap = true
 	"ok"
@@ -1192,15 +1289,77 @@ fn SIMOri_scBackground col =
 	useEnvironmentMap = false
 	"ok"
 )
-fn SIMOri_scCamera pos tgt fovDeg setView =
+-- 3ds Max Physical Camera (V-Ray 가 모든 설정을 지원). 노출은 '목표 EV' 방식
+fn SIMOri_scPhysSet cam ev fnum dof tilt focusDist =
 (
-	local t = Targetobject pos:tgt
-	local cam = Targetcamera fov:fovDeg pos:pos target:t
+	try (cam.exposure_gain_type = 1) catch ()       -- 1 = 목표 EV
+	try (cam.exposure_value = ev) catch ()
+	try (cam.f_number = fnum) catch ()
+	try (cam.use_dof = dof) catch ()
+	try (cam.specify_focus = true; cam.focus_distance = focusDist) catch ()
+	try (cam.auto_vertical_tilt_correction = tilt) catch ()
+)
+fn SIMOri_scCamera pos tgt focal ev fnum dof tilt =
+(
+	local cam = Physical()
+	try (cam.targeted = true) catch ()
+	cam.pos = pos
+	local t = try (cam.target) catch undefined
+	if t == undefined then (t = Targetobject pos:tgt; try (cam.target = t) catch ())
+	else t.pos = tgt
+	try (cam.film_width_mm = 36.0) catch ()
+	try (cam.focal_length_mm = focal) catch ()
 	cam.name = uniqueName "SIMOri_카메라"
 	t.name = cam.name + ".Target"
 	SIMOri_scAdd cam
 	SIMOri_scAdd t
-	if setView do (try (viewport.setCamera cam) catch ())
+	SIMOri_scPhysSet cam ev fnum dof tilt (distance pos tgt)
+	-- 장면 노출을 피지컬 카메라 노출로
+	SIMOri_scSaveEnv()
+	try
+	(
+		local ex = Physical_Camera_Exposure_Control()
+		try (ex.use_physical_camera_controls = true) catch ()
+		SceneExposureControl.exposureControl = ex
+	)
+	catch ()
+	"ok"
+)
+fn SIMOri_scCamObj = (local c = undefined; for o in SIMOri_scNodes() where (superClassOf o == camera) and (getUserProp o "sim_live") == true do c = o; c)
+fn SIMOri_scCamSet pos tgt ev fnum dof tilt =
+(
+	local cam = SIMOri_scCamObj()
+	if cam != undefined do
+	(
+		with animate off
+		(
+			cam.pos = pos
+			try (cam.target.pos = tgt) catch ()
+		)
+		SIMOri_scPhysSet cam ev fnum dof tilt (distance pos tgt)
+	)
+	"ok"
+)
+-- 4분할: 1 왼쪽 위 Top, 2 오른쪽 위 카메라, 3 왼쪽 아래 Left, 4 오른쪽 아래 Perspective
+fn SIMOri_scLayout =
+(
+	local cam = SIMOri_scCamObj()
+	try
+	(
+		viewport.setLayout #layout_4
+		viewport.activeViewport = 1
+		viewport.setType #view_top
+		viewport.activeViewport = 3
+		viewport.setType #view_left
+		viewport.activeViewport = 4
+		viewport.setType #view_persp_user
+		viewport.activeViewport = 2
+		if cam != undefined then viewport.setCamera cam else viewport.setType #view_persp_user
+		max zoomext sel all
+	)
+	catch ()
+	if cam != undefined do (viewport.activeViewport = 2; try (viewport.setCamera cam) catch ())
+	redrawViews()
 	"ok"
 )
 fn SIMOri_scMtl col refl gloss nm =
@@ -1217,6 +1376,7 @@ fn SIMOri_scMtl col refl gloss nm =
 	m.name = "SIMOri_" + nm
 	m
 )
+-- 바닥·무한 배경: 메시로 만들고 Editable Poly 로 바꾼다
 fn SIMOri_scMesh nm verts faces col refl gloss =
 (
 	local m = mesh vertices:verts faces:faces
@@ -1224,12 +1384,45 @@ fn SIMOri_scMesh nm verts faces col refl gloss =
 	update m
 	m.material = SIMOri_scMtl col refl gloss nm
 	m.name = uniqueName ("SIMOri_" + nm)
+	convertToPoly m
 	SIMOri_scAdd m
+	setUserProp m "sim_refl" refl
+	"ok"
+)
+-- 실시간 조절: 밝기 배수, 색온도 이동, 바닥 반사 배수
+fn SIMOri_scLive bright kshift reflMul =
+(
+	with undo off
+	(
+		for o in SIMOri_scNodes() where (getUserProp o "sim_live") == true do
+		(
+			local m = getUserProp o "sim_mult"
+			if m != undefined do
+			(
+				try (o.multiplier = m * bright) catch ()
+				local k = getUserProp o "sim_k"
+				if k != undefined and k > 0 do SIMOri_scSetKelvin o (amax 1500 (amin 25000 (k + kshift)))
+			)
+			local sp = getUserProp o "sim_sun"
+			if sp != undefined do
+			(
+				try (o.intensity_multiplier = sp * bright) catch ()
+				try (environmentMap.sun_intensity_multiplier = sp * bright) catch ()
+			)
+			local rf = getUserProp o "sim_refl"
+			if rf != undefined and o.material != undefined do
+			(
+				local v = amin 255 (rf * reflMul)
+				try (o.material.reflection = color v v v) catch ()
+			)
+		)
+	)
+	redrawViews()
 	"ok"
 )
 
 -- 화면 --------------------------------------------------------------------
-rollout SIMOriUI "SIMOri 시모리  v0.5.0" width:568 height:540
+rollout SIMOriUI "SIMOri 시모리  v0.6.0" width:568 height:540
 (
 	imgTag imgHead "" pos:[0,0] width:568 height:60
 	label tddRig "묶음" pos:[12,78]

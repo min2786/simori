@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 # Max 기본 회색 테마. 라임은 선택과 적용에만, 노랑은 바뀐 값·알림에만 쓴다.
 C = {
@@ -1979,9 +1979,9 @@ SCENES = [
          lights=[("plane", -90, 30, 4.0, 1.8, 8, 4300, "옆 창"), ("plane", 0, 80, 3.6, 0.2, 3, 5000, "천장등"), ("dome", 0, 0, 0, 0, 0.3, 6500, "실내 반사")],
          cam=(-20, 10, 35, 1.1), floor=("plane", (70, 62, 55), 15, 0.5), env=("bg", (25, 22, 20))),
     dict(id=9, name="야외 한낮", cat="야외", mood=("#7DB7E8", "#E9E2CF"), desc="높은 해와 맑은 하늘. 건물·제품 야외 컷.",
-         lights=[], cam=(-30, 10, 35, 1.2), floor=("plane", (150, 150, 145), 10, 0.5), env=("sun", 45, 60, 0.04)),
+         lights=[], cam=(-30, 10, 35, 1.2), floor=("plane", (150, 150, 145), 10, 0.5), env=("sun", 45, 60, 1.0)),
     dict(id=10, name="골든아워", cat="야외", mood=("#F2A65A", "#5A3B5E"), desc="낮게 깔린 노을빛과 긴 그림자.",
-         lights=[], cam=(-25, 6, 50, 1.2), floor=("plane", (130, 120, 105), 10, 0.5), env=("sun", 120, 8, 0.05)),
+         lights=[], cam=(-25, 6, 50, 1.2), floor=("plane", (130, 120, 105), 10, 0.5), env=("sun", 120, 8, 1.0)),
     dict(id=11, name="흐린 날 소프트", cat="야외", mood=("#C9CED3", "#9BA3AA"), desc="그림자가 부드러운 흐린 하늘 빛.",
          lights=[("dome", 0, 0, 0, 0, 1.0, 7000, "하늘")], cam=(-25, 10, 50, 1.1), floor=("plane", (140, 140, 140), 8, 0.5), env=("bg", (200, 205, 210))),
     dict(id=12, name="야간 네온", cat="분위기", mood=("#2B0F3A", "#0F2D3A"), desc="어두운 밤, 분홍·청록 네온 테두리 빛.",
@@ -1994,12 +1994,25 @@ SCENES = [
          lights=[("plane", -45, 30, 2.8, 0.9, 7, 5200, "키"), ("plane", 140, 10, 2.6, 0.2, 12, 6500, "띠 오른쪽"), ("plane", -140, 10, 2.6, 0.2, 12, 6500, "띠 왼쪽")],
          cam=(-25, -3, 70, 0.95), floor=("plane", (10, 10, 10), 120, 0.8), env=("bg", (8, 8, 8))),
     dict(id=15, name="건축 외관 오후", cat="건축 뷰", mood=("#8FB9DE", "#C9B58F"), desc="오후 3/4 햇빛 + 낮은 광각 카메라. 건물 외관 기본 뷰.",
-         lights=[], cam=(-40, 4, 24, 1.6), floor=("plane", (120, 118, 110), 8, 0.5), env=("sun", 60, 35, 0.04)),
+         lights=[], cam=(-40, 4, 24, 1.6), floor=("plane", (120, 118, 110), 8, 0.5), env=("sun", 60, 35, 1.0)),
     dict(id=16, name="인테리어 낮", cat="건축 뷰", mood=("#E9DCC6", "#9B8B74"), desc="창으로 드는 햇빛 + 하늘 반사. 눈높이 광각 실내 뷰.",
          lights=[("plane", 90, 25, 3.0, 2.0, 6, 5800, "창"), ("dome", 0, 0, 0, 0, 0.4, 7000, "하늘 반사")],
          cam=(-20, 2, 20, 0.9), floor=("plane", (150, 125, 95), 30, 0.7), env=("bg", (220, 228, 235))),
 ]
 SCENE_CATS = ["스튜디오", "제품 뷰", "건축 뷰", "야외", "산업", "분위기"]
+# 카메라 기본값: 노출 EV (태양 씬은 실제 햇빛 기준), 배경 흐림 0~100, 세로선 보정
+for _s in SCENES:
+    _s.setdefault("ev", 13.0 if _s["env"][0] == "sun" else (11.0 if _s["id"] == 10 else 0.0))
+    if _s["id"] == 10:
+        _s["ev"] = 11.0
+    _s.setdefault("dof", {"제품 뷰": 35, "스튜디오": 20, "분위기": 30}.get(_s["cat"], 0))
+    _s.setdefault("tilt", _s["cat"] == "건축 뷰")
+RENDER_W, RENDER_H, MAX_SUBDIVS = 1920, 1080, 4
+
+
+def fnum_from_blur(x):
+    """배경 흐림 0~100 → 조리개 f값 (0 이면 흐림 없음)"""
+    return 16.0 * (1.8 / 16.0) ** (x / 100.0)
 
 
 def _sph(c, az, el, dist):
@@ -2038,9 +2051,16 @@ class SceneEngine(object):
     def __init__(self, engine):
         self.e = engine
         self.fake_n = 0
+        self.geo = None   # 마지막으로 만든 씬의 (중심, 반지름, 바닥 높이)
 
     def has_vray(self):
         return bool(rt.SIMOri_scHasVRay()) if self.e.ok else True
+
+    def renderer_is_vray(self):
+        return str(rt.SIMOri_scPyIsVRay()) == "1" if self.e.ok else True
+
+    def switch_vray(self):
+        return str(rt.SIMOri_scSwitchVRay()) == "1" if self.e.ok else True
 
     def bbox(self):
         if not self.e.ok:
@@ -2051,52 +2071,75 @@ class SceneEngine(object):
         v = [float(x) for x in s.split(",")]
         return tuple(v[:6]), int(v[6])
 
-    def clear(self):
+    def clear(self, restore=True):
         if not self.e.ok:
             n, self.fake_n = self.fake_n, 0
             return n
-        return int(str(rt.SIMOri_scClear()) or 0)
+        return int(str(rt.SIMOri_scClear(bool(restore))) or 0)
+
+    def confirm(self, name):
+        if not self.e.ok:
+            n, self.fake_n = self.fake_n, 0
+            return n, "SIMOri_씬_확정 " + name
+        r = str(rt.SIMOri_scConfirm(name))
+        if "|" not in r:
+            return 0, ""
+        n, layer = r.split("|", 1)
+        return int(n), layer
+
+    def cam_pose(self, sc, opt):
+        c, r, zmin = self.geo
+        az, el, focal, df = sc["cam"]
+        el = el + opt["height"]
+        fov = math.degrees(2 * math.atan(36.0 / (2 * focal)))
+        dist = r * 1.25 / math.tan(math.radians(fov / 2)) * df * opt["dist"]
+        ct = (c[0], c[1], zmin + (c[2] - zmin) * 0.9)
+        return _sph(ct, az, el, dist), ct, focal
+
+    def cam_look(self, sc, opt):
+        ev = sc["ev"] + opt["ev"]
+        blur = opt["blur"]
+        return float(ev), float(fnum_from_blur(blur) if blur > 0 else 16.0), blur > 0, bool(sc["tilt"])
 
     def build(self, sc, opt):
-        """opt: bright, kelvin, dist, height, refl, cam, floor, env, view"""
+        """opt: bright, kelvin, dist, height, refl, ev, blur, cam, layout, floor, env, render"""
         box, n = self.bbox()
         if box is None:
             box = (-50, -50, 0, 50, 50, 100)
         c = ((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2)
         r = max(1.0, max(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2.0)
         zmin = box[2]
-        made = {"light": 0, "cam": 0, "floor": 0, "env": ""}
+        self.geo = (c, r, zmin)
+        made = {"light": 0, "cam": 0, "floor": 0, "env": "", "render": ""}
         if not self.e.ok:
             made["light"] = len(sc["lights"]) + (1 if sc["env"][0] == "sun" else 0)
             made["cam"] = 1 if opt["cam"] else 0
             made["floor"] = 1 if opt["floor"] and sc["floor"][0] != "none" else 0
             made["env"] = {"bg": "배경색", "sun": "태양+하늘"}.get(sc["env"][0], "") if opt["env"] else ""
+            made["render"] = "Bucket · Max subdivs %d · %dx%d" % (MAX_SUBDIVS, RENDER_W, RENDER_H) if opt["render"] else ""
             self.fake_n = made["light"] + made["cam"] + made["floor"]
             return made
         P = lambda t: rt.Point3(float(t[0]), float(t[1]), float(t[2]))
         tgt = P(c)
-        neon = [(255, 60, 180), (40, 230, 220)]
-        for i, (kind, az, el, df, sf, mult, k, nm) in enumerate(sc["lights"]):
-            kk = 0 if k == 0 else max(1500, min(25000, k + opt["kelvin"]))
+        for kind, az, el, df, sf, mult, k, nm in sc["lights"]:
             pos = _sph(c, az, el, r * df)
-            rt.SIMOri_scLight(kind, P(pos), tgt, float(mult * opt["bright"]), float(kk), float(r * sf), float(r * sf * (3.0 if sf < 0.4 else 1.0)), nm)
+            rt.SIMOri_scLight(kind, P(pos), tgt, float(mult), float(k), float(r * sf), float(r * sf * (3.0 if sf < 0.4 else 1.0)), nm,
+                              float(opt["bright"]), float(opt["kelvin"]))
             made["light"] += 1
         if sc.get("neon"):
-            # 네온 두 개는 색을 직접 준다
             rt.execute('(local ls = for o in (SIMOri_scNodes()) where (findString o.name "네온") != undefined collect o; '
-                       'cs = #(color %d %d %d, color %d %d %d); for i = 1 to ls.count do (try (ls[i].color_mode = 0; ls[i].color = cs[amin i 2]) catch ()))' % (neon[0] + neon[1]))
+                       'local cs = #(color 255 60 180, color 40 230 220); for i = 1 to ls.count do (try (ls[i].color_mode = 0; ls[i].color = cs[amin i 2]) catch ()))')
         if opt["env"]:
             env = sc["env"]
             if env[0] == "bg":
                 rt.SIMOri_scBackground(rt.Color(*env[1]))
                 made["env"] = "배경색"
             elif env[0] == "sun":
-                rt.SIMOri_scSun(P(_sph(c, env[1], env[2], r * 30)), tgt, float(env[3] * opt["bright"]))
+                rt.SIMOri_scSun(P(_sph(c, env[1], env[2], r * 30)), tgt, float(env[3]), float(opt["bright"]))
                 made["env"] = "태양+하늘"
                 made["light"] += 1
         if opt["floor"] and sc["floor"][0] != "none":
             kind, col, refl, gloss = sc["floor"]
-            refl = min(255, int(refl * opt["refl"]))
             if kind == "cyc":
                 verts, faces = cyc_mesh(c, r, zmin, sc["cam"][0])
             else:
@@ -2104,17 +2147,32 @@ class SceneEngine(object):
                 verts = [(c[0] - s, c[1] - s, zmin), (c[0] + s, c[1] - s, zmin), (c[0] + s, c[1] + s, zmin), (c[0] - s, c[1] + s, zmin)]
                 faces = [(1, 2, 3), (1, 3, 4)]
             rt.SIMOri_scMesh("바닥" if kind == "plane" else "무한배경", [P(v) for v in verts], [P(f) for f in faces], rt.Color(*col), float(refl), float(gloss))
+            if opt["refl"] != 1.0:
+                rt.SIMOri_scLive(float(opt["bright"]), float(opt["kelvin"]), float(opt["refl"]))
             made["floor"] = 1
         if opt["cam"]:
-            az, el, focal, df = sc["cam"]
-            el = el + opt["height"]
-            fov = math.degrees(2 * math.atan(36.0 / (2 * focal)))
-            dist = r * 1.25 / math.tan(math.radians(fov / 2)) * df * opt["dist"]
-            ct = (c[0], c[1], zmin + (c[2] - zmin) * 0.9)
-            rt.SIMOri_scCamera(P(_sph(ct, az, el, dist)), P(ct), float(fov), bool(opt["view"]))
+            pos, ct, focal = self.cam_pose(sc, opt)
+            ev, fnum, dof, tilt = self.cam_look(sc, opt)
+            rt.SIMOri_scCamera(P(pos), P(ct), float(focal), ev, fnum, dof, tilt)
             made["cam"] = 1
+        if opt["render"]:
+            ok = str(rt.SIMOri_scRender(RENDER_W, RENDER_H, MAX_SUBDIVS)) == "1"
+            made["render"] = "Bucket · Max subdivs %d · %dx%d" % (MAX_SUBDIVS, RENDER_W, RENDER_H) + ("" if ok else " (샘플러 일부 못 바꿈)")
+        if opt["layout"]:
+            rt.SIMOri_scLayout()
         rt.redrawViews()
         return made
+
+    def live(self, sc, opt):
+        """확정 전: 만든 씬에 슬라이더 값을 바로 반영"""
+        if not self.e.ok or not self.geo:
+            return
+        rt.SIMOri_scLive(float(opt["bright"]), float(opt["kelvin"]), float(opt["refl"]))
+        if opt["cam"]:
+            P = lambda t: rt.Point3(float(t[0]), float(t[1]), float(t[2]))
+            pos, ct, focal = self.cam_pose(sc, opt)
+            ev, fnum, dof, tilt = self.cam_look(sc, opt)
+            rt.SIMOri_scCamSet(P(pos), P(ct), ev, fnum, dof, tilt)
 
 
 class SceneDelegate(QtWidgets.QStyledItemDelegate):
@@ -2227,16 +2285,23 @@ class SceneGrid(Grid):
 
 
 class ScenePage(QtWidgets.QWidget):
+    """씬 만들기 → (확정 전) 슬라이더로 실시간 조절 → 씬 확정하기"""
+
     def __init__(self, win):
         super().__init__()
         self.win = win
         self.se = SceneEngine(win.engine)
         self.cur = None
+        self.live_scene = None   # 확정 전 조절 중인 씬
         h = QtWidgets.QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
         h.addWidget(self._main(), 1)
         h.addWidget(self._side())
+        self.liveTimer = QtCore.QTimer(self)
+        self.liveTimer.setSingleShot(True)
+        self.liveTimer.timeout.connect(self.push_live)
+        self.set_live(None)
 
     def _main(self):
         w = QtWidgets.QWidget()
@@ -2253,7 +2318,6 @@ class ScenePage(QtWidgets.QWidget):
         self.vrayChip = QtWidgets.QLabel()
         info.addWidget(self.vrayChip)
         v.addLayout(info)
-
         r2 = QtWidgets.QHBoxLayout()
         r2.setSpacing(6)
         r2.addWidget(label("2. 씬", muted=True))
@@ -2271,7 +2335,7 @@ class ScenePage(QtWidgets.QWidget):
         v.addLayout(r2)
         self.grid = SceneGrid()
         self.grid.currentItemChanged.connect(lambda cur, prev: self.pick(cur))
-        self.grid.itemDoubleClicked.connect(lambda it: self.build())
+        self.grid.itemDoubleClicked.connect(lambda it: self.main_action())
         v.addWidget(self.grid, 1)
         return w
 
@@ -2300,33 +2364,43 @@ class ScenePage(QtWidgets.QWidget):
         self.pParts = label("", muted=True)
         self.pParts.setWordWrap(True)
         v.addWidget(self.pParts)
+        self.liveBox = QtWidgets.QLabel()
+        self.liveBox.setWordWrap(True)
+        self.liveBox.setStyleSheet("background:#4F4B22;border:1px solid %s;border-radius:3px;padding:6px 8px;color:#FFF7B0;" % C["yellow"])
+        v.addWidget(self.liveBox)
         v.addSpacing(4)
         v.addWidget(label("3. 간단 조절", bold=True))
         self.kBright = Knob("밝기", "어둡게", "밝게", lambda x: "%d %%" % x, (30, 200), 100)
         self.kTemp = Knob("색온도", "따뜻하게", "차갑게", lambda x: ("%+dK" % x) if x else "그대로", (-2000, 2000), 0)
+        self.kEv = Knob("노출 보정", "어둡게", "밝게", lambda x: ("%+.1f 스톱" % (x / 10.0)) if x else "그대로", (-30, 30), 0)
+        self.kBlur = Knob("배경 흐림", "없음", "많이", lambda x: ("f/%.1f" % fnum_from_blur(x)) if x else "없음", (0, 100), 0)
         self.kDist = Knob("카메라 거리", "가깝게", "멀게", lambda x: "%d %%" % x, (60, 170), 100)
         self.kHeight = Knob("카메라 높이", "낮게", "높게", lambda x: ("%+d°" % x) if x else "그대로", (-15, 35), 0)
         self.kRefl = Knob("바닥 반사", "없음", "거울", lambda x: "%d %%" % x, (0, 200), 100)
-        for k in (self.kBright, self.kTemp, self.kDist, self.kHeight, self.kRefl):
+        self.knobs = (self.kBright, self.kTemp, self.kEv, self.kBlur, self.kDist, self.kHeight, self.kRefl)
+        for k in self.knobs:
             v.addWidget(k)
+            k.s.valueChanged.connect(self.knob_moved)
         v.addSpacing(4)
         v.addWidget(label("만들 것", bold=True))
         box = QtWidgets.QFrame()
         box.setObjectName("box")
         bv = QtWidgets.QVBoxLayout(box)
         bv.setContentsMargins(10, 8, 10, 8)
-        self.ckCam = QtWidgets.QCheckBox("카메라")
-        self.ckView = QtWidgets.QCheckBox("만든 뒤 뷰포트를 카메라로")
-        self.ckFloor = QtWidgets.QCheckBox("바닥 · 무한 배경")
+        self.ckCam = QtWidgets.QCheckBox("카메라 (3ds Max Physical Camera)")
+        self.ckLayout = QtWidgets.QCheckBox("만든 뒤 4분할 화면으로")
+        self.ckLayout.setToolTip("왼쪽 위 Top · 오른쪽 위 만든 카메라 · 왼쪽 아래 Left · 오른쪽 아래 Perspective")
+        self.ckFloor = QtWidgets.QCheckBox("바닥 · 무한 배경 (Editable Poly)")
         self.ckEnv = QtWidgets.QCheckBox("배경색 · 하늘 (환경)")
-        self.ckReplace = QtWidgets.QCheckBox("먼저 만든 시모리 씬은 지우고 새로")
-        for c in (self.ckCam, self.ckView, self.ckFloor, self.ckEnv, self.ckReplace):
+        self.ckRender = QtWidgets.QCheckBox("렌더 설정 (Bucket · Max subdivs %d · %d×%d)" % (MAX_SUBDIVS, RENDER_W, RENDER_H))
+        for c in (self.ckCam, self.ckLayout, self.ckFloor, self.ckEnv, self.ckRender):
             c.setChecked(True)
             bv.addWidget(c)
-        self.ckView.setStyleSheet("margin-left:20px;")
-        self.ckCam.toggled.connect(self.ckView.setEnabled)
+        self.ckLayout.setStyleSheet("margin-left:20px;")
+        self.ckCam.toggled.connect(self.ckLayout.setEnabled)
         v.addWidget(box)
-        note = label("만든 것은 모두 레이어 'SIMOri_씬' 에 들어갑니다. 장면의 다른 오브젝트·재질은 건드리지 않습니다. 렌더 설정 자동 맞춤은 다음 버전.", muted=True)
+        self.checks = (self.ckCam, self.ckLayout, self.ckFloor, self.ckEnv, self.ckRender)
+        note = label("조절 중인 씬은 레이어 'SIMOri_씬', 확정한 씬은 'SIMOri_씬_확정 …' 에 들어갑니다. 장면의 다른 오브젝트·재질은 건드리지 않습니다.", muted=True)
         note.setWordWrap(True)
         v.addWidget(note)
         v.addStretch(1)
@@ -2338,23 +2412,40 @@ class ScenePage(QtWidgets.QWidget):
         fv.setContentsMargins(14, 10, 14, 8)
         fv.setSpacing(6)
         self.summary = label("", muted=True)
+        self.summary.setWordWrap(True)
         fv.addWidget(self.summary)
-        self.buildBtn = QtWidgets.QPushButton("4. 씬 만들기")
-        self.buildBtn.setObjectName("apply")
-        self.buildBtn.setCursor(QtCore.Qt.PointingHandCursor)
-        self.buildBtn.clicked.connect(self.build)
-        fv.addWidget(self.buildBtn)
+        self.mainBtn = QtWidgets.QPushButton()
+        self.mainBtn.setObjectName("apply")
+        self.mainBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.mainBtn.clicked.connect(self.main_action)
+        fv.addWidget(self.mainBtn)
         row = QtWidgets.QHBoxLayout()
-        clr = QtWidgets.QPushButton("시모리 씬 지우기")
-        clr.setObjectName("link")
-        clr.setCursor(QtCore.Qt.PointingHandCursor)
-        clr.setToolTip("레이어 'SIMOri_씬' 의 조명·카메라·바닥을 지우고 배경을 원래대로 돌립니다.")
-        clr.clicked.connect(self.clear)
-        row.addWidget(clr)
+        self.clrBtn = QtWidgets.QPushButton("씬 지우기")
+        self.clrBtn.setObjectName("link")
+        self.clrBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.clrBtn.setToolTip("확정 전 씬의 조명·카메라·바닥을 지우고 배경·노출·렌더 설정·출력 크기를 만들기 전으로 돌립니다.")
+        self.clrBtn.clicked.connect(self.clear)
+        row.addWidget(self.clrBtn)
         row.addStretch(1)
         fv.addLayout(row)
         outer.addWidget(foot)
         return fr
+
+    # ---- 상태 -------------------------------------------------------------
+    def set_live(self, sc):
+        self.live_scene = sc
+        on = sc is not None
+        self.mainBtn.setText("4. 씬 확정하기" if on else "4. 씬 만들기")
+        self.mainBtn.setStyleSheet(("QPushButton#apply{background:%s;}" % C["yellow"]) if on else "")
+        self.mainBtn.setToolTip("지금 상태로 고정합니다. 확정한 뒤에는 슬라이더로 바뀌지 않고 '씬 지우기'도 되지 않습니다." if on else "")
+        self.clrBtn.setEnabled(on)
+        for c in self.checks:
+            c.setEnabled(not on and (c is not self.ckLayout or self.ckCam.isChecked()))
+        if on:
+            self.liveBox.setText("<b>조절 중 · '%s'</b><br>슬라이더를 움직이면 만든 조명·카메라·바닥에 바로 반영됩니다. 다른 씬 카드를 고르면 그 씬으로 바뀝니다. 다 맞으면 <b>4. 씬 확정하기</b>." % sc["name"])
+            self.liveBox.show()
+        else:
+            self.liveBox.hide()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -2362,12 +2453,16 @@ class ScenePage(QtWidgets.QWidget):
         if self.grid.count() == 0:
             self.filter()
 
-    def refresh_target(self):
+    def select_targets(self):
         hs = self.target.handles()
         if hs:
             self.win.engine.select_handles(hs)
         elif self.win.engine.ok:
             rt.clearSelection()
+        return hs
+
+    def refresh_target(self):
+        hs = self.select_targets()
         box, n = self.se.bbox()
         if box is None:
             self.objChip.setText("장면에 형상이 없어 기본 크기로 만듭니다.")
@@ -2375,9 +2470,9 @@ class ScenePage(QtWidgets.QWidget):
             size = max(box[3] - box[0], box[4] - box[1], box[5] - box[2])
             self.objChip.setText("%s 크기에 맞춰 만듭니다 · 오브젝트 %d개 · 크기 %.0f" % ("넣은 대상" if hs else "대상이 없어 장면 전체", n, size))
         vr = self.se.has_vray()
-        self.vrayChip.setText("<span style='color:%s'>●</span> V-Ray %s" % (C["lime"] if vr else C["err"], "연결됨" if vr else "없음"))
-        self.buildBtn.setEnabled(vr)
-        self.buildBtn.setToolTip("" if vr else "V-Ray 가 설치·로드되어 있어야 합니다.")
+        isv = self.se.renderer_is_vray()
+        self.vrayChip.setText("<span style='color:%s'>●</span> V-Ray %s" % (C["lime"] if vr else C["err"], ("렌더러 사용 중" if isv else "설치됨 · 렌더러는 다른 것") if vr else "없음"))
+        self.mainBtn.setEnabled(vr)
 
     def filter(self, *a):
         b = self.catGroup.checkedButton()
@@ -2406,6 +2501,7 @@ class ScenePage(QtWidgets.QWidget):
         if item is None:
             return
         s = item.data(ROLE_P)
+        changed = self.cur is None or self.cur["id"] != s["id"]
         self.cur = s
         self.pName.setText("2. " + s["name"])
         self.pDesc.setText(s["desc"])
@@ -2413,30 +2509,49 @@ class ScenePage(QtWidgets.QWidget):
         floor = {"cyc": "무한 배경", "plane": "바닥", "none": "없음"}[s["floor"][0]]
         env = {"bg": "배경색", "sun": "태양 + 하늘(VRaySky)"}[s["env"][0]]
         lights = ", ".join(l[7] for l in s["lights"]) + (", 태양" if s["env"][0] == "sun" else "")
-        self.pParts.setText("조명 %d (%s)\n카메라 %dmm · %s · %s" % (nl, lights.strip(", "), s["cam"][2], floor, env))
-        self.summary.setText("조명 %d · 카메라 1 · %s · %s" % (nl, floor, env))
+        extra = " · 세로선 보정" if s["tilt"] else ""
+        self.pParts.setText("조명 %d (%s)\n카메라 %dmm · 노출 %.0f EV%s · %s · %s" % (nl, lights.strip(", "), s["cam"][2], s["ev"], extra, floor, env))
+        self.summary.setText("조명 %d · 카메라 1 · %s · %s · 렌더 %d×%d" % (nl, floor, env, RENDER_W, RENDER_H))
+        if changed:
+            self.kBlur.set(s["dof"])
+            if self.live_scene is not None and self.live_scene["id"] != s["id"]:
+                self.build(replace_live=True)
 
     def opts(self):
-        return dict(bright=self.kBright.value() / 100.0, kelvin=self.kTemp.value(), dist=self.kDist.value() / 100.0,
-                    height=self.kHeight.value(), refl=self.kRefl.value() / 100.0, cam=self.ckCam.isChecked(),
-                    view=self.ckView.isChecked() and self.ckCam.isChecked(), floor=self.ckFloor.isChecked(), env=self.ckEnv.isChecked())
+        return dict(bright=self.kBright.value() / 100.0, kelvin=self.kTemp.value(), ev=-self.kEv.value() / 10.0, blur=self.kBlur.value(),
+                    dist=self.kDist.value() / 100.0, height=self.kHeight.value(), refl=self.kRefl.value() / 100.0,
+                    cam=self.ckCam.isChecked(), layout=self.ckLayout.isChecked() and self.ckCam.isChecked(),
+                    floor=self.ckFloor.isChecked(), env=self.ckEnv.isChecked(), render=self.ckRender.isChecked())
 
-    def build(self):
+    # ---- 동작 -------------------------------------------------------------
+    def main_action(self):
+        if self.live_scene is not None:
+            self.confirm()
+        else:
+            self.build()
+
+    def build(self, replace_live=False):
         if not self.cur:
             return
         if not self.se.has_vray():
             self.win.say("V-Ray 가 없어 씬을 만들 수 없습니다.", "경고", "씬")
             return
+        opt = self.opts()
+        if opt["render"] and not replace_live and not self.se.renderer_is_vray():
+            q = QtWidgets.QMessageBox.question(self, "SIMOri", "지금 렌더러가 V-Ray 가 아닙니다.\nV-Ray 로 바꾸고 렌더 설정(Bucket · Max subdivs %d · %d×%d)을 맞출까요?\n\n'아니오' 를 누르면 렌더 설정은 그대로 두고 씬만 만듭니다." % (MAX_SUBDIVS, RENDER_W, RENDER_H))
+            if q == QtWidgets.QMessageBox.Yes:
+                if not self.se.switch_vray():
+                    self.win.say("V-Ray 렌더러로 바꾸지 못했습니다. 렌더 설정은 건너뜁니다.", "경고", "씬")
+                    opt["render"] = False
+            else:
+                opt["render"] = False
         t0 = datetime.datetime.now()
-        hs = self.target.handles()
-        if hs:
-            self.win.engine.select_handles(hs)
-        elif self.win.engine.ok:
-            rt.clearSelection()
+        self.select_targets()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            removed = self.se.clear() if self.ckReplace.isChecked() else 0
-            made = self.se.build(self.cur, self.opts())
+            # 조절 중인 씬은 바꿔 끼운다 (배경·렌더 설정 되돌릴 값은 처음 것을 그대로 둔다)
+            removed = self.se.clear(restore=False) if self.live_scene is not None else 0
+            made = self.se.build(self.cur, opt)
         except Exception as e:
             QtWidgets.QApplication.restoreOverrideCursor()
             self.win.say("씬 만들기 중 오류: %s" % e, "오류", "씬")
@@ -2444,17 +2559,45 @@ class ScenePage(QtWidgets.QWidget):
         QtWidgets.QApplication.restoreOverrideCursor()
         parts = ["조명 %d" % made["light"]]
         if made["cam"]:
-            parts.append("카메라 1")
+            parts.append("피지컬 카메라")
         if made["floor"]:
-            parts.append("바닥")
+            parts.append("바닥(Poly)")
         if made["env"]:
             parts.append(made["env"])
-        self.win.say("씬 '%s' 만들기 · %s (%.1fs)%s" % (self.cur["name"], ", ".join(parts), (datetime.datetime.now() - t0).total_seconds(),
-                                                    (" · 이전 씬 %d개 지움" % removed) if removed else ""), "정보", "씬")
+        if made["render"]:
+            parts.append("렌더 " + made["render"])
+        self.set_live(self.cur)
+        self.win.say("씬 '%s' %s · %s (%.1fs) · 슬라이더로 맞춘 뒤 '씬 확정하기'" % (self.cur["name"], "로 바꿈" if removed else "만들기", ", ".join(parts),
+                                                                          (datetime.datetime.now() - t0).total_seconds()), "정보", "씬")
+
+    def knob_moved(self, *a):
+        if self.live_scene is not None:
+            self.liveTimer.start(40)   # 끄는 동안 짧게 모아서 반영
+
+    def push_live(self):
+        if self.live_scene is None:
+            return
+        try:
+            self.se.live(self.live_scene, self.opts())
+        except Exception as e:
+            self.win.say("실시간 조절 중 오류: %s" % e, "오류", "씬")
+
+    def confirm(self):
+        sc = self.live_scene
+        if sc is None:
+            return
+        n, layer = self.se.confirm(sc["name"])
+        self.set_live(None)
+        o = self.opts()
+        self.win.say("씬 '%s' 확정 · %d개를 레이어 '%s' 에 고정했습니다 (밝기 %d%%, 노출 보정 %+.1f, 흐림 %s)" % (
+            sc["name"], n, layer, o["bright"] * 100, -o["ev"], ("f/%.1f" % fnum_from_blur(o["blur"])) if o["blur"] else "없음"), "정보", "씬")
 
     def clear(self):
-        n = self.se.clear()
-        self.win.say("시모리 씬을 지웠습니다 (%d개) · 배경을 원래대로 돌렸습니다. Ctrl+Z 로 되살릴 수 있습니다." % n, "정보", "씬")
+        if self.live_scene is None:
+            return
+        n = self.se.clear(restore=True)
+        self.set_live(None)
+        self.win.say("조절 중인 씬을 지웠습니다 (%d개) · 배경·노출·렌더 설정·출력 크기를 만들기 전으로 돌렸습니다. Ctrl+Z 로 되살릴 수 있습니다." % n, "정보", "씬")
 
 
 # --------------------------------------------------------------------------
