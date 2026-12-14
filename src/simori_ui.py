@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 # Max 기본 회색 테마에 맞춘 색. 라임은 선택과 적용에만 쓴다.
 C = {
@@ -136,7 +136,8 @@ class Engine(object):
 
     def check_update(self):
         if not self.ok:
-            return None
+            fake = os.environ.get("SIMORI_FAKE_UPDATE")
+            return (fake, "- 예시 안내") if fake else None
         r = rt.SIMOri_checkUpdate()
         if r is None:
             return None
@@ -438,12 +439,16 @@ class SIMOriWindow(QtWidgets.QWidget):
         body.addWidget(self._cats())
         body.addWidget(self._main(), 1)
         body.addWidget(self._side())
+        root.addWidget(self._notice())
         root.addWidget(self._status())
 
         self.refresh_target()
         self.filter()
         self.grid.setCurrentRow(0)
         QtCore.QTimer.singleShot(1500, self.auto_update_check)
+        self.updTimer = QtCore.QTimer(self)
+        self.updTimer.timeout.connect(self.auto_update_check)
+        self.updTimer.start(30 * 60 * 1000)  # 창을 켜 둔 동안 30분마다 확인
         if IN_MAX and not self.engine.ok:
             self.say("엔진을 불러오지 못했습니다: " + getattr(self.engine, "error", ""), "err")
 
@@ -460,7 +465,7 @@ class SIMOriWindow(QtWidgets.QWidget):
             ("프리셋", QtWidgets.QStyle.SP_FileDialogContentsView, None),
             ("상세 편집", QtWidgets.QStyle.SP_FileDialogDetailedView, self.open_detail),
             ("내 프리셋", QtWidgets.QStyle.SP_DialogSaveButton, None),
-            ("설정", QtWidgets.QStyle.SP_BrowserReload, self.manual_update),
+            ("설정", QtWidgets.QStyle.SP_BrowserReload, None),
         ]
         for i, (t, icon, fn) in enumerate(items):
             b = QtWidgets.QToolButton()
@@ -478,7 +483,8 @@ class SIMOriWindow(QtWidgets.QWidget):
                 b.setEnabled(False)
                 b.setToolTip("다음 버전에서 열립니다.")
             if t == "설정":
-                b.setToolTip("업데이트 확인")
+                b.setEnabled(False)
+                b.setToolTip("다음 버전에서 열립니다. 업데이트는 아래쪽 '업데이트' 버튼을 누르세요.")
             if fn:
                 b.clicked.connect(fn)
             v.addWidget(b, 0, QtCore.Qt.AlignHCenter)
@@ -709,6 +715,30 @@ class SIMOriWindow(QtWidgets.QWidget):
         outer.addWidget(foot)
         return fr
 
+    # ---- 새 버전 알림 줄 ----------------------------------------------------
+    def _notice(self):
+        fr = QtWidgets.QFrame()
+        fr.setObjectName("notice")
+        fr.setStyleSheet("QFrame#notice{background:#5A5420;border-top:1px solid %s;}" % C["yellow"])
+        h = QtWidgets.QHBoxLayout(fr)
+        h.setContentsMargins(12, 6, 8, 6)
+        self.noticeLbl = QtWidgets.QLabel()
+        self.noticeLbl.setStyleSheet("color:#FFF7B0;")
+        h.addWidget(self.noticeLbl, 1)
+        go = QtWidgets.QPushButton("지금 설치")
+        go.setStyleSheet("QPushButton{background:%s;color:#1E1E1E;border:none;font-weight:bold;padding:4px 14px;}" % C["yellow"])
+        go.setCursor(QtCore.Qt.PointingHandCursor)
+        go.clicked.connect(self.manual_update)
+        h.addWidget(go)
+        later = QtWidgets.QPushButton("나중에")
+        later.setObjectName("link")
+        later.setCursor(QtCore.Qt.PointingHandCursor)
+        later.clicked.connect(fr.hide)
+        h.addWidget(later)
+        fr.hide()
+        self.noticeBar = fr
+        return fr
+
     # ---- 상태 줄 ----------------------------------------------------------
     def _status(self):
         fr = QtWidgets.QFrame()
@@ -721,11 +751,13 @@ class SIMOriWindow(QtWidgets.QWidget):
         h.addWidget(self.dot)
         self.statusLbl = label("", muted=True)
         h.addWidget(self.statusLbl, 1)
-        self.verLbl = QtWidgets.QPushButton("v" + VERSION)
-        self.verLbl.setObjectName("link")
-        self.verLbl.setCursor(QtCore.Qt.PointingHandCursor)
-        self.verLbl.clicked.connect(self.manual_update)
+        self.verLbl = label("v" + VERSION, muted=True)
         h.addWidget(self.verLbl)
+        self.updBtn = QtWidgets.QPushButton("업데이트")
+        self.updBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.updBtn.setToolTip("새 버전이 있는지 확인하고 설치합니다.")
+        self.updBtn.clicked.connect(self.manual_update)
+        h.addWidget(self.updBtn)
         lb = QtWidgets.QPushButton("로그 보기")
         lb.setCursor(QtCore.Qt.PointingHandCursor)
         lb.clicked.connect(self.open_log)
@@ -956,9 +988,16 @@ class SIMOriWindow(QtWidgets.QWidget):
         except Exception:
             r = None
         if r and r[0]:
+            first = self.update_ver is None or self.update_ver[0] != r[0]
             self.update_ver = r
-            self.verLbl.setText("새 버전 v%s" % r[0])
-            self.verLbl.setStyleSheet("color:%s;font-weight:bold;" % C["yellow"])
+            self.updBtn.setText("새 버전 v%s 설치" % r[0])
+            self.updBtn.setStyleSheet("QPushButton{background:%s;color:#1E1E1E;border:none;font-weight:bold;padding:3px 10px;}" % C["yellow"])
+            if first:
+                note = " / ".join(l.strip("- ").strip() for l in r[1].splitlines() if l.strip())
+                self.noticeLbl.setText("<b>시모리 새 버전 v%s</b> 이 나왔습니다.  %s" % (r[0], note))
+                self.noticeBar.show()
+                QtWidgets.QApplication.beep()
+                write_log("정보", "새 버전 알림 v%s" % r[0])
 
     def manual_update(self):
         r = self.update_ver
@@ -1051,5 +1090,5 @@ elif __name__ == "__main__":
         def grab():
             win.grab().save(sys.argv[1])
             app.quit()
-        QtCore.QTimer.singleShot(800, grab)
+        QtCore.QTimer.singleShot(2600, grab)
     sys.exit(app.exec())
