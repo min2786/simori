@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 
 # Max 기본 회색 테마에 맞춘 색. 라임은 선택과 적용에만 쓴다.
 C = {
@@ -349,38 +349,52 @@ class Segmented(QtWidgets.QFrame):
         self.group.idClicked.connect(self.changed.emit)
 
 
-class Knob(QtWidgets.QWidget):
-    """이름 · 값 · 슬라이더 · 양끝 설명"""
+class Knob(QtWidgets.QFrame):
+    """한 조절 = 한 칸. 윗줄: 이름 · 값,  아랫줄: 낮은 쪽 ─ 슬라이더 ─ 높은 쪽"""
     released = QtCore.Signal()
 
     def __init__(self, name, lo, hi, fmt, rng=(0, 100), val=50):
         super().__init__()
         self.fmt = fmt
+        self.setObjectName("knob")
+        self.setStyleSheet("QFrame#knob{background:%s;border-radius:3px;} QFrame#knob:disabled{background:#474747;}" % C["field"])
         v = QtWidgets.QVBoxLayout(self)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(3)
+        v.setContentsMargins(10, 7, 10, 8)
+        v.setSpacing(4)
         top = QtWidgets.QHBoxLayout()
-        top.addWidget(label(name))
+        self.nameLbl = label(name, bold=True)
+        top.addWidget(self.nameLbl)
         top.addStretch(1)
         self.val = QtWidgets.QLabel()
-        self.val.setMinimumWidth(52)
         self.val.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-        self.val.setStyleSheet("background:%s;border-radius:2px;padding:1px 6px;" % C["field"])
+        self.val.setStyleSheet("color:%s;font-weight:bold;" % C["lime"])
         top.addWidget(self.val)
         v.addLayout(top)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
+        small = QtGui.QFont(self.font())
+        small.setPointSizeF(max(7.5, small.pointSizeF() - 1))
+        self.lo = label(lo, muted=True)
+        self.hi = label(hi, muted=True)
+        for l, al in ((self.lo, QtCore.Qt.AlignLeft), (self.hi, QtCore.Qt.AlignRight)):
+            l.setFont(small)
+            l.setMinimumWidth(34)
+            l.setAlignment(al | QtCore.Qt.AlignVCenter)
         self.s = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.s.setRange(*rng)
         self.s.setValue(val)
         self.s.setCursor(QtCore.Qt.PointingHandCursor)
-        v.addWidget(self.s)
-        ends = QtWidgets.QHBoxLayout()
-        ends.addWidget(label(lo, muted=True))
-        ends.addStretch(1)
-        ends.addWidget(label(hi, muted=True))
-        v.addLayout(ends)
+        row.addWidget(self.lo)
+        row.addWidget(self.s, 1)
+        row.addWidget(self.hi)
+        v.addLayout(row)
         self.s.valueChanged.connect(self._show)
         self.s.sliderReleased.connect(self.released.emit)
         self._show(self.s.value())
+
+    def setEnabled(self, on):
+        super().setEnabled(on)
+        self.val.setStyleSheet("color:%s;font-weight:bold;" % (C["lime"] if on else C["dim"]))
 
     def _show(self, x):
         self.val.setText(self.fmt(x))
@@ -603,9 +617,9 @@ class SIMOriWindow(QtWidgets.QWidget):
         bv.setContentsMargins(10, 8, 10, 10)
         bv.setSpacing(8)
         r1 = QtWidgets.QHBoxLayout()
-        r1.addWidget(label("① 대상", bold=True))
+        r1.addWidget(label("1. 오브젝트나 그룹을 선택하세요.", bold=True))
         r1.addStretch(1)
-        b = QtWidgets.QPushButton("선택으로 교체")
+        b = QtWidgets.QPushButton("선택")
         b.setCursor(QtCore.Qt.PointingHandCursor)
         b.setToolTip("지금 뷰포트에서 선택한 오브젝트를 대상으로 잡습니다.")
         b.clicked.connect(self.refresh_target)
@@ -646,7 +660,8 @@ class SIMOriWindow(QtWidgets.QWidget):
         v.addWidget(self.pMotion)
 
         # ③ 간단 조절
-        v.addWidget(label("③ 간단 조절", bold=True))
+        v.addSpacing(6)
+        v.addWidget(label("3. 간단 조절", bold=True))
         self.kLen = Knob("길이", "짧게", "길게", lambda x: "%df" % x, (30, 600), 240)
         self.kPow = Knob("강도", "은은", "화려", lambda x: "%d %%" % x, (0, 100), 70)
         self.kSpd = Knob("속도감", "차분", "역동", lambda x: ["차분", "보통", "역동"][min(2, x // 34)], (0, 100), 50)
@@ -654,11 +669,18 @@ class SIMOriWindow(QtWidgets.QWidget):
         self.kCam.setEnabled(False)
         self.kCam.setToolTip("카메라 자동 연출은 다음 버전에서 열립니다.")
         self.kRnd = Knob("랜덤", "정돈", "자유", lambda x: "%d" % x, (1, 99), 12)
+        kv_ = QtWidgets.QVBoxLayout()
+        kv_.setSpacing(6)
         for k in (self.kLen, self.kPow, self.kSpd, self.kCam, self.kRnd):
-            v.addWidget(k)
+            kv_.addWidget(k)
             k.released.connect(self.live)
-
-        g = QtWidgets.QGridLayout()
+        v.addLayout(kv_)
+        v.addSpacing(6)
+        v.addWidget(label("출력 옵션", bold=True))
+        optBox = QtWidgets.QFrame()
+        optBox.setObjectName("box")
+        g = QtWidgets.QGridLayout(optBox)
+        g.setContentsMargins(10, 8, 10, 8)
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(8)
         g.addWidget(label("포인트 색"), 0, 0)
@@ -679,7 +701,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         g.addWidget(self.ending, 2, 1)
         note = label("포인트 색·출력·마무리·카메라·조명 연출은 다음 버전에서 엔진에 연결됩니다. 지금은 오브젝트 움직임만 만듭니다.", muted=True)
         note.setWordWrap(True)
-        v.addLayout(g)
+        v.addWidget(optBox)
         v.addWidget(note)
         v.addStretch(1)
         sc.setWidget(inner)
@@ -692,7 +714,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         fv.setSpacing(6)
         self.summary = label("", muted=True)
         fv.addWidget(self.summary)
-        self.applyBtn = QtWidgets.QPushButton("④ 적용")
+        self.applyBtn = QtWidgets.QPushButton("4. 적용")
         self.applyBtn.setObjectName("apply")
         self.applyBtn.setCursor(QtCore.Qt.PointingHandCursor)
         self.applyBtn.clicked.connect(self.apply)
@@ -762,7 +784,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         lb.setCursor(QtCore.Qt.PointingHandCursor)
         lb.clicked.connect(self.open_log)
         h.addWidget(lb)
-        self.say("프리셋을 고르고 ④ 적용을 누르세요.")
+        self.say("프리셋을 고르고 4. 적용을 누르세요.")
         return fr
 
     # ---- 동작 ------------------------------------------------------------
@@ -791,7 +813,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         info = self.engine.sel_info()
         n = int(info.get("count", "0") or 0)
         if n == 0:
-            self.targetLbl.setText("<span style='color:%s'>선택한 오브젝트가 없습니다.</span> 뷰포트에서 부품이나 그룹을 고른 뒤 '선택으로 교체'를 누르세요." % C["warn"])
+            self.targetLbl.setText("<span style='color:%s'>선택한 오브젝트가 없습니다.</span> 뷰포트에서 오브젝트나 그룹을 고른 뒤 '선택'을 누르세요." % C["warn"])
             self.target_n = 0
         else:
             self.targetLbl.setText("객체 <b>%s</b> · 부품 <b>%d</b>개 &nbsp; 카메라·조명 <span style='color:%s'>그대로</span>" % (info.get("name", ""), n, C["muted"]))
@@ -852,7 +874,7 @@ class SIMOriWindow(QtWidgets.QWidget):
             return
         changed = self.cur is None or self.cur["id"] != p["id"]
         self.cur = p
-        self.pName.setText("② " + p["name"])
+        self.pName.setText("2. " + p["name"])
         self.pLen.setText("%df" % p["len"])
         self.pDesc.setText(p["desc"])
         self.pMotion.setText("움직임: " + p["motion"] + " · 분류: " + p["tag"])
@@ -956,7 +978,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         if r.get("mode") == "gone":
             self.rig = None
             self.undoBtn.setEnabled(False)
-            self.say("적용했던 묶음이 장면에서 사라졌습니다. 다시 ④ 적용을 누르세요.", "warn")
+            self.say("적용했던 묶음이 장면에서 사라졌습니다. 다시 4. 적용을 누르세요.", "warn")
         else:
             self.say("바로 반영 · 부품 %s개 · 끝 %sf" % (r.get("count", "?"), r.get("end", "?")))
 
