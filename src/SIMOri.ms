@@ -1,5 +1,5 @@
 ﻿/*
-  SIMOri (시모리) - SID MoGraph  v0.3.5
+  SIMOri (시모리) - SID MoGraph  v0.4.0
   3ds Max 2027 용. 엔진은 MAXScript, 프리셋 화면은 Max 내장 Qt(simori_ui.py). V-Ray 함수는 쓰지 않는다.
 
   설계 원칙
@@ -108,7 +108,7 @@ global SIMOri_detach
 global SIMOri_presetParams
 global SIMOri_trace = ""
 
-SIMOri_ver = "0.3.5"
+SIMOri_ver = "0.4.0"
 SIMOri_A_RIG = 827410001 -- 부품: 소속 ID
 SIMOri_A_TM = 827410002 -- 부품: 원래 트랜스폼
 SIMOri_A_HND = 827410003 -- 부품: 노드 핸들 (복제본 구분용)
@@ -937,6 +937,7 @@ fn SIMOri_pyApply paramStr total =
 	)
 	r
 )
+-- total 이 0 이하면 시차를 그대로 쓴다 (상세 편집)
 fn SIMOri_pyRebake rigName paramStr total =
 (
 	local h = getNodeByName rigName
@@ -945,7 +946,7 @@ fn SIMOri_pyRebake rigName paramStr total =
 	(
 		local p = execute ("SIMOriParams " + paramStr)
 		local n = (SIMOri_getParts h).count
-		SIMOri_fitLength p n total
+		if total > 0 do SIMOri_fitLength p n total
 		local last = SIMOri_bake h p
 		SIMOri_extendRange last
 		"mode=rebake;rig=" + h.name + ";count=" + (n as string) + ";end=" + (last as string)
@@ -958,8 +959,42 @@ fn SIMOri_pyRelease rigName =
 	"ok"
 )
 
+fn SIMOri_pyRigs =
+(
+	local out = ""
+	for h in SIMOri_getRigs() do out += h.name + "," + ((SIMOri_getParts h).count as string) + ";"
+	out
+)
+fn SIMOri_pyParams rigName =
+(
+	local h = getNodeByName rigName
+	if h == undefined then ""
+	else
+	(
+		local p = SIMOri_loadParams h
+		local s = ""
+		for nm in SIMOri_names do s += nm + ":" + ((getProperty p (nm as name)) as string) + " "
+		s
+	)
+)
+fn SIMOri_pyDetach rigName =
+(
+	local h = getNodeByName rigName
+	if h != undefined and (getAppData h SIMOri_A_ID) != undefined do SIMOri_detach h
+	"ok"
+)
+fn SIMOri_pySelectParts rigName =
+(
+	local h = getNodeByName rigName
+	if h != undefined do select (for pt in (SIMOri_getParts h) collect pt.node)
+	"ok"
+)
+fn SIMOri_pyTime = ("s=" + ((animationRange.start.frame as integer) as string) + ";e=" + ((animationRange.end.frame as integer) as string) + ";t=" + ((currentTime.frame as integer) as string))
+fn SIMOri_pySetTime f = (sliderTime = f; "ok")
+fn SIMOri_pyExtend f = (SIMOri_extendRange f; "ok")
+
 -- 화면 --------------------------------------------------------------------
-rollout SIMOriUI "SIMOri 시모리  v0.3.5" width:568 height:540
+rollout SIMOriUI "SIMOri 시모리  v0.4.0" width:568 height:540
 (
 	imgTag imgHead "" pos:[0,0] width:568 height:60
 	label tddRig "묶음" pos:[12,78]
