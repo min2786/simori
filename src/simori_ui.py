@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 # Max 기본 회색 테마. 라임은 선택과 적용에만, 노랑은 바뀐 값·알림에만 쓴다.
 C = {
@@ -1953,6 +1953,8 @@ class EditorPage(QtWidgets.QWidget):
 #   환경: ("bg", 색) | ("sun", 방위각, 높이각, 세기) | ("dome", 세기)
 # --------------------------------------------------------------------------
 SCENES = [
+    dict(id=17, name="디폴트 스튜디오", cat="스튜디오", mood=("#8C8C8C", "#5E5E5E"), desc="기본 셋팅만: 카메라 · 바닥 · 렌더 설정. 조명과 배경은 만들지 않으니 내 조명으로 시작할 때.",
+         lights=[], cam=(-25, 12, 50, 1.0), floor=("plane", (128, 128, 128), 0, 0.5), env=("none",), dof=0),
     dict(id=1, name="화이트 스튜디오", cat="스튜디오", mood=("#F2F2F2", "#D8D8D8"), desc="흰 무한 배경 + 소프트박스 3점 조명. 가장 기본이 되는 제품 컷.",
          lights=[("plane", -40, 35, 3.0, 1.2, 6, 5600, "키"), ("plane", 55, 20, 3.2, 1.4, 2.5, 5600, "필"), ("plane", 170, 45, 3.0, 0.8, 7, 6000, "림"), ("plane", 0, 88, 3.2, 1.6, 2, 5600, "탑")],
          cam=(-20, 12, 85, 1.0), floor=("cyc", (225, 225, 225), 10, 0.6), env=("bg", (235, 235, 235))),
@@ -2116,6 +2118,7 @@ class SceneEngine(object):
             made["cam"] = 1 if opt["cam"] else 0
             made["floor"] = 1 if opt["floor"] and sc["floor"][0] != "none" else 0
             made["env"] = {"bg": "배경색", "sun": "태양+하늘"}.get(sc["env"][0], "") if opt["env"] else ""
+            made["light"] = len(sc["lights"]) + (1 if sc["env"][0] == "sun" else 0)
             made["render"] = "Bucket · Max subdivs %d · %dx%d" % (MAX_SUBDIVS, RENDER_W, RENDER_H) if opt["render"] else ""
             self.fake_n = made["light"] + made["cam"] + made["floor"]
             return made
@@ -2258,7 +2261,7 @@ class SceneDelegate(QtWidgets.QStyledItemDelegate):
         p.setFont(fn)
         p.setPen(QtGui.QColor(C["text"]))
         nl = len(sc["lights"]) + (1 if sc["env"][0] == "sun" else 0)
-        info = "조명 %d" % nl
+        info = ("조명 %d" % nl) if nl else "기본 셋팅"
         iw = fms.horizontalAdvance(info)
         p.drawText(QtCore.QRect(r.left() + 8, y, r.width() - 22 - iw, fmn.height()), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
                    fmn.elidedText(sc["name"], QtCore.Qt.ElideRight, r.width() - 22 - iw))
@@ -2507,11 +2510,12 @@ class ScenePage(QtWidgets.QWidget):
         self.pDesc.setText(s["desc"])
         nl = len(s["lights"]) + (1 if s["env"][0] == "sun" else 0)
         floor = {"cyc": "무한 배경", "plane": "바닥", "none": "없음"}[s["floor"][0]]
-        env = {"bg": "배경색", "sun": "태양 + 하늘(VRaySky)"}[s["env"][0]]
+        env = {"bg": "배경색", "sun": "태양 + 하늘(VRaySky)"}.get(s["env"][0], "배경 그대로")
         lights = ", ".join(l[7] for l in s["lights"]) + (", 태양" if s["env"][0] == "sun" else "")
         extra = " · 세로선 보정" if s["tilt"] else ""
-        self.pParts.setText("조명 %d (%s)\n카메라 %dmm · 노출 %.0f EV%s · %s · %s" % (nl, lights.strip(", "), s["cam"][2], s["ev"], extra, floor, env))
-        self.summary.setText("조명 %d · 카메라 1 · %s · %s · 렌더 %d×%d" % (nl, floor, env, RENDER_W, RENDER_H))
+        ltxt = ("조명 %d (%s)" % (nl, lights.strip(", "))) if nl else "조명 없음 (장면 조명 그대로)"
+        self.pParts.setText("%s\n카메라 %dmm · 노출 %.0f EV%s · %s · %s" % (ltxt, s["cam"][2], s["ev"], extra, floor, env))
+        self.summary.setText("%s · 카메라 1 · %s · %s · 렌더 %d×%d" % (("조명 %d" % nl) if nl else "조명 없음", floor, env, RENDER_W, RENDER_H))
         if changed:
             self.kBlur.set(s["dof"])
             if self.live_scene is not None and self.live_scene["id"] != s["id"]:
@@ -2557,7 +2561,7 @@ class ScenePage(QtWidgets.QWidget):
             self.win.say("씬 만들기 중 오류: %s" % e, "오류", "씬")
             return
         QtWidgets.QApplication.restoreOverrideCursor()
-        parts = ["조명 %d" % made["light"]]
+        parts = ["조명 %d" % made["light"]] if made["light"] else ["조명 없음"]
         if made["cam"]:
             parts.append("피지컬 카메라")
         if made["floor"]:

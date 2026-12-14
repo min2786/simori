@@ -1,5 +1,5 @@
 ﻿/*
-  SIMOri (시모리) - SID MoGraph  v0.6.0
+  SIMOri (시모리) - SID MoGraph  v0.6.1
   3ds Max 2027 용. 엔진은 MAXScript, 프리셋 화면은 Max 내장 Qt(simori_ui.py). V-Ray 함수는 쓰지 않는다.
 
   설계 원칙
@@ -108,7 +108,7 @@ global SIMOri_detach
 global SIMOri_presetParams
 global SIMOri_trace = ""
 
-SIMOri_ver = "0.6.0"
+SIMOri_ver = "0.6.1"
 SIMOri_A_RIG = 827410001 -- 부품: 소속 ID
 SIMOri_A_TM = 827410002 -- 부품: 원래 트랜스폼
 SIMOri_A_HND = 827410003 -- 부품: 노드 핸들 (복제본 구분용)
@@ -1422,7 +1422,7 @@ fn SIMOri_scLive bright kshift reflMul =
 )
 
 -- 화면 --------------------------------------------------------------------
-rollout SIMOriUI "SIMOri 시모리  v0.6.0" width:568 height:540
+rollout SIMOriUI "SIMOri 시모리  v0.6.1" width:568 height:540
 (
 	imgTag imgHead "" pos:[0,0] width:568 height:60
 	label tddRig "묶음" pos:[12,78]
