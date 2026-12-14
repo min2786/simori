@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 # Max 기본 회색 테마에 맞춘 색. 라임은 선택과 적용에만 쓴다.
 C = {
@@ -280,6 +280,10 @@ class Grid(QtWidgets.QListWidget):
         self.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         self.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(24)
+        # 스크롤바가 생겼다 사라지면 폭이 바뀌어 카드가 계속 다시 배치된다 → 자리를 항상 잡아 둔다
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self._last = None
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setStyleSheet("QListWidget{background:transparent;outline:0;} QListWidget::item{background:transparent;}")
         self.setItemDelegate(CardDelegate(self, pix))
@@ -298,7 +302,10 @@ class Grid(QtWidgets.QListWidget):
         h_small = QtGui.QFontMetrics(self.font()).height()
         img_h = int((cw - GAP - 12) * 0.42)
         # 카드 = 여백6 + 사진 + 8 + 이름 + 4 + 분류줄(+4) + 아래 여백 10, 바깥 간격 GAP
-        self.setGridSize(QtCore.QSize(cw, 6 + img_h + 8 + h_name + 4 + h_small + 4 + 10 + GAP))
+        size = QtCore.QSize(cw, 6 + img_h + 8 + h_name + 4 + h_small + 4 + 10 + GAP)
+        if size != self._last:
+            self._last = size
+            self.setGridSize(size)
 
 
 # --------------------------------------------------------------------------
@@ -785,6 +792,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         elif s == 3:
             rows.sort(key=lambda p: -p["len"])
         keep = self.cur["id"] if self.cur else None
+        self.grid.setUpdatesEnabled(False)
         self.grid.blockSignals(True)
         self.grid.clear()
         sel = 0
@@ -796,6 +804,8 @@ class SIMOriWindow(QtWidgets.QWidget):
             if p["id"] == keep:
                 sel = i
         self.grid.blockSignals(False)
+        self.grid.scrollToTop()
+        self.grid.setUpdatesEnabled(True)
         self.listTitle.setText(("전체" if cat == "전체" else cat) + " 프리셋")
         self.listCount.setText("%d개 · 카드를 고르면 오른쪽에서 바로 조절합니다 · 두 번 누르면 바로 적용" % len(rows))
         if rows:
