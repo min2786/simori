@@ -26,14 +26,15 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 
 # Max 기본 회색 테마. 라임은 선택과 적용에만, 노랑은 바뀐 값·알림에만 쓴다.
 C = {
-    "bg": "#444444", "panel": "#3D3D3D", "field": "#4E4E4E", "chip": "#5C5C5C",
-    "line": "#2F2F2F", "text": "#DCDCDC", "muted": "#B4B4B4", "dim": "#8E8E8E",
-    "card": "#4A4A4A", "cardOn": "#525252", "lime": "#B5D334", "yellow": "#ECE51C",
-    "warn": "#F5A524", "err": "#FF6B6E", "blue": "#8EC3F5", "deep": "#383838",
+    "bg": "#1E1E1E", "panel": "#232323", "field": "#2A2A2A", "chip": "#343434",
+    "line": "#404040", "text": "#F2F2F2", "muted": "#A8A8A8", "dim": "#7A7A7A",
+    "card": "#272727", "cardOn": "#303030", "lime": "#B5D334", "yellow": "#ECE51C",
+    "warn": "#F5A524", "err": "#FF6B6E", "blue": "#5EA8F0", "deep": "#1E1E1E",
+    "ui": os.path.join(HERE, "ui").replace("\\", "/"),
 }
 
 QSS = """
@@ -44,20 +45,20 @@ QFrame#rail {{ background:{panel}; border-right:1px solid {line}; }}
 QFrame#side {{ background:{bg}; border-left:1px solid {line}; }}
 QFrame#foot {{ background:{bg}; border-top:1px solid {line}; }}
 QFrame#status {{ background:{panel}; border-top:1px solid {line}; }}
-QFrame#box {{ background:{field}; border-radius:3px; }}
-QFrame#pane {{ background:{panel}; border:1px solid {line}; border-radius:3px; }}
-QToolButton#railBtn {{ border:none; border-radius:3px; padding:6px 2px; color:{muted}; }}
+QFrame#box {{ background:{field}; border-radius:10px; }}
+QFrame#pane {{ background:{panel}; border:1px solid {line}; border-radius:10px; }}
+QToolButton#railBtn {{ border:none; border-radius:10px; padding:6px 2px; color:{muted}; }}
 QToolButton#railBtn:checked {{ background:{chip}; color:{lime}; }}
 QToolButton#railBtn:hover:!checked {{ background:{field}; }}
 QToolButton#railBtn:disabled {{ color:#777; }}
-QLineEdit, QSpinBox, QDoubleSpinBox {{ background:{field}; border:1px solid {line}; border-radius:3px; padding:4px 6px; color:{text}; }}
-QPushButton {{ background:#5A5A5A; border:1px solid {line}; border-radius:3px; padding:5px 10px; color:{text}; }}
+QLineEdit, QSpinBox, QDoubleSpinBox {{ background:{field}; border:1px solid {line}; border-radius:10px; padding:4px 6px; color:{text}; }}
+QPushButton {{ background:#5A5A5A; border:1px solid {line}; border-radius:10px; padding:5px 10px; color:{text}; }}
 QPushButton:hover {{ background:#646464; }}
 QPushButton:disabled {{ color:{dim}; background:{field}; }}
-QPushButton#seg {{ background:transparent; border:none; border-radius:2px; padding:4px 12px; }}
+QPushButton#seg {{ background:transparent; border:none; border-radius:7px; padding:4px 12px; }}
 QPushButton#seg:checked {{ background:{lime}; color:#1E1E1E; font-weight:bold; }}
 QPushButton#seg:disabled {{ color:{dim}; }}
-QPushButton#chip {{ background:{field}; border:1px solid transparent; border-radius:3px; padding:4px 10px; }}
+QPushButton#chip {{ background:{field}; border:1px solid transparent; border-radius:10px; padding:4px 10px; }}
 QPushButton#chip:hover {{ background:{chip}; }}
 QPushButton#chip:checked {{ background:{chip}; border:1px solid {lime}; color:{lime}; }}
 QPushButton#apply {{ background:{lime}; color:#1E1E1E; border:none; font-size:15px; font-weight:bold; min-height:40px; }}
@@ -69,17 +70,17 @@ QPushButton#link:disabled {{ color:{dim}; }}
 QPushButton#tool {{ text-align:left; padding:8px 10px; background:{field}; border:1px solid {line}; }}
 QPushButton#tool:hover {{ background:{chip}; }}
 QCheckBox {{ spacing:8px; }}
-QComboBox {{ background:{field}; border:1px solid {line}; border-radius:3px; padding:3px 8px; min-height:20px; }}
+QComboBox {{ background:{field}; border:1px solid {line}; border-radius:10px; padding:3px 8px; min-height:20px; }}
 QComboBox QAbstractItemView {{ background:{field}; selection-background-color:{chip}; selection-color:{lime}; }}
-QSlider::groove:horizontal {{ height:4px; background:#353535; border-radius:2px; }}
-QSlider::sub-page:horizontal {{ background:{lime}; border-radius:2px; }}
+QSlider::groove:horizontal {{ height:4px; background:#353535; border-radius:7px; }}
+QSlider::sub-page:horizontal {{ background:{lime}; border-radius:7px; }}
 QSlider::sub-page:horizontal:disabled {{ background:#6A6A6A; }}
 QSlider::handle:horizontal {{ background:#E6E6E6; width:14px; height:14px; margin:-6px 0; border-radius:7px; }}
 QScrollArea {{ border:none; background:transparent; }}
 QScrollBar:vertical {{ background:{bg}; width:10px; margin:0; border:none; }}
 QScrollBar:horizontal {{ background:{bg}; height:10px; margin:0; border:none; }}
-QScrollBar::handle:vertical {{ background:#666; border-radius:4px; min-height:30px; }}
-QScrollBar::handle:horizontal {{ background:#666; border-radius:4px; min-width:30px; }}
+QScrollBar::handle:vertical {{ background:#666; border-radius:5px; min-height:30px; }}
+QScrollBar::handle:horizontal {{ background:#666; border-radius:5px; min-width:30px; }}
 QScrollBar::handle:hover {{ background:#7A7A7A; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background:{bg}; border:none; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; border:none; background:none; }}
@@ -88,7 +89,33 @@ QTreeWidget, QTableWidget {{ background:{bg}; border:none; outline:0; alternate-
 QTreeWidget::item {{ height:28px; }}
 QTreeWidget::item:selected, QTableWidget::item:selected {{ background:{chip}; color:{text}; }}
 QHeaderView::section {{ background:{panel}; color:{muted}; border:none; border-bottom:1px solid {line}; padding:6px 8px; }}
-QToolTip {{ background:#2B2B2B; color:{text}; border:1px solid {line}; }}
+QToolTip {{ background:{field}; color:{text}; border:1px solid {line}; border-radius:6px; padding:4px 6px; }}
+QFrame#header {{ background:{field}; border-bottom:1px solid {lime}; }}
+QComboBox {{ padding:4px 28px 4px 10px; }}
+QComboBox:hover {{ border:1px solid #5E5E5E; }}
+QComboBox::drop-down {{ border:none; width:24px; }}
+QComboBox::down-arrow {{ image:url({ui}/arrow_down.png); width:10px; height:6px; }}
+QComboBox QAbstractItemView {{ border:1px solid {line}; border-radius:8px; padding:4px; outline:0; }}
+QSpinBox, QDoubleSpinBox {{ padding-right:22px; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin:border; subcontrol-position:top right; width:20px; border:none; background:transparent; }}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin:border; subcontrol-position:bottom right; width:20px; border:none; background:transparent; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image:url({ui}/arrow_up.png); width:9px; height:5px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image:url({ui}/arrow_down.png); width:9px; height:5px; }}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border:1px solid {lime}; }}
+QCheckBox::indicator {{ width:16px; height:16px; border:1.5px solid #6A6A6A; border-radius:5px; background:{field}; }}
+QCheckBox::indicator:hover {{ border:1.5px solid {muted}; }}
+QCheckBox::indicator:checked {{ background:{lime}; border:1.5px solid {lime}; image:url({ui}/check.png); }}
+QCheckBox::indicator:disabled {{ border:1.5px solid #4A4A4A; }}
+QCheckBox::indicator:checked:disabled {{ background:#6B7440; border:1.5px solid #6B7440; }}
+QCheckBox:disabled {{ color:{dim}; }}
+QMenu {{ background:{field}; border:1px solid {line}; border-radius:10px; padding:5px; }}
+QMenu::item {{ padding:6px 18px; border-radius:6px; }}
+QMenu::item:selected {{ background:{chip}; color:{lime}; }}
+QMessageBox {{ background:{bg}; }}
+QMessageBox QPushButton {{ min-width:72px; }}
+QSlider::groove:horizontal {{ height:6px; background:{chip}; border-radius:3px; }}
+QSlider::sub-page:horizontal {{ background:{lime}; border-radius:3px; }}
+QSlider::handle:horizontal {{ background:#F2F2F2; width:14px; height:14px; margin:-4px 0; border-radius:7px; }}
 """.format(**C)
 
 CATS = ["제품 광고", "옥외·SNS", "모션·영상", "질감·감성", "건축·공간", "기술·설명"]
@@ -432,13 +459,69 @@ def vline(h=18):
     return ln
 
 
+def line_icon(kind):
+    """왼쪽 메뉴용 선 아이콘 (기본 회색, 선택되면 라임)"""
+    icon = QtGui.QIcon()
+    for state, col in ((QtGui.QIcon.Off, C["muted"]), (QtGui.QIcon.On, C["lime"])):
+        for mode, c2 in ((QtGui.QIcon.Normal, col), (QtGui.QIcon.Disabled, "#5A5A5A")):
+            pm = QtGui.QPixmap(48, 48)
+            pm.fill(QtCore.Qt.transparent)
+            p = QtGui.QPainter(pm)
+            p.setRenderHint(QtGui.QPainter.Antialiasing)
+            pen = QtGui.QPen(QtGui.QColor(c2), 3.2)
+            pen.setCapStyle(QtCore.Qt.RoundCap)
+            pen.setJoinStyle(QtCore.Qt.RoundJoin)
+            p.setPen(pen)
+            if kind == "grid":
+                for x, y in ((8, 8), (26, 8), (8, 26), (26, 26)):
+                    p.drawRoundedRect(QtCore.QRectF(x, y, 14, 14), 3, 3)
+            elif kind == "sliders":
+                for y, k in ((12, 16), (24, 30), (36, 20)):
+                    p.drawLine(8, y, 40, y)
+                    p.setBrush(QtGui.QColor(C["bg"]))
+                    p.drawEllipse(QtCore.QPointF(k, y), 4, 4)
+                    p.setBrush(QtCore.Qt.NoBrush)
+            elif kind == "scene":
+                # 조명 스탠드 + 빛
+                p.drawLine(24, 22, 24, 40)
+                p.drawLine(16, 40, 32, 40)
+                path = QtGui.QPainterPath()
+                path.moveTo(14, 8)
+                path.lineTo(34, 8)
+                path.lineTo(30, 20)
+                path.lineTo(18, 20)
+                path.closeSubpath()
+                p.drawPath(path)
+                p.drawLine(10, 26, 6, 30)
+                p.drawLine(38, 26, 42, 30)
+            elif kind == "star":
+                path = QtGui.QPainterPath()
+                for i in range(10):
+                    r = 16 if i % 2 == 0 else 7
+                    a = math.radians(-90 + i * 36)
+                    pt = QtCore.QPointF(24 + r * math.cos(a), 25 + r * math.sin(a))
+                    path.moveTo(pt) if i == 0 else path.lineTo(pt)
+                path.closeSubpath()
+                p.drawPath(path)
+            elif kind == "gear":
+                p.drawEllipse(QtCore.QPointF(24, 24), 6, 6)
+                for i in range(8):
+                    a = math.radians(i * 45)
+                    p.drawLine(QtCore.QPointF(24 + 11 * math.cos(a), 24 + 11 * math.sin(a)), QtCore.QPointF(24 + 16 * math.cos(a), 24 + 16 * math.sin(a)))
+                p.drawEllipse(QtCore.QPointF(24, 24), 11, 11)
+            p.end()
+            icon.addPixmap(pm, mode, state)
+    return icon
+
+
+
 class Segmented(QtWidgets.QFrame):
     changed = QtCore.Signal(int)
 
     def __init__(self, items, disabled=(), tips=None):
         super().__init__()
         self.setObjectName("seggrp")
-        self.setStyleSheet("QFrame#seggrp{background:%s;border-radius:3px;}" % C["deep"])
+        self.setStyleSheet("QFrame#seggrp{background:%s;border-radius:10px;}" % C["deep"])
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         lay.setSpacing(2)
@@ -475,7 +558,7 @@ class Knob(QtWidgets.QFrame):
         super().__init__()
         self.fmt = fmt
         self.setObjectName("knob")
-        self.setStyleSheet("QFrame#knob{background:%s;border-radius:3px;}" % C["field"])
+        self.setStyleSheet("QFrame#knob{background:%s;border-radius:10px;}" % C["field"])
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(10, 7, 10, 8)
         v.setSpacing(4)
@@ -557,7 +640,7 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.setPen(QtGui.QPen(QtGui.QColor(C["lime"]), 2) if on else QtCore.Qt.NoPen)
         p.setBrush(QtGui.QColor(C["cardOn"] if (on or hover) else C["card"]))
-        p.drawRoundedRect(QtCore.QRectF(r).adjusted(1, 1, -1, -1), 3, 3)
+        p.drawRoundedRect(QtCore.QRectF(r).adjusted(1, 1, -1, -1), 12, 12)
 
         img = QtCore.QRect(r.left() + 5, r.top() + 5, r.width() - 10, int((r.width() - 10) * 0.42))
         pm = self.pix.get(pr["id"])
@@ -566,7 +649,7 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
             sx = (scaled.width() - img.width()) // 2
             sy = (scaled.height() - img.height()) // 2
             path = QtGui.QPainterPath()
-            path.addRoundedRect(QtCore.QRectF(img), 2, 2)
+            path.addRoundedRect(QtCore.QRectF(img), 9, 9)
             p.setClipPath(path)
             p.drawPixmap(img, scaled, QtCore.QRect(sx, sy, img.width(), img.height()))
             p.setClipping(False)
@@ -580,7 +663,7 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
         tag = QtCore.QRectF(img.left() + 4, img.top() + 4, fms.horizontalAdvance(pr["tag"]) + 10, fms.height() + 2)
         p.setPen(QtCore.Qt.NoPen)
         p.setBrush(QtGui.QColor(0, 0, 0, 140))
-        p.drawRoundedRect(tag, 2, 2)
+        p.drawRoundedRect(tag, 5, 5)
         p.setPen(QtGui.QColor("#EDEDED"))
         p.drawText(tag, QtCore.Qt.AlignCenter, pr["tag"])
         if pr.get("pop"):
@@ -589,7 +672,7 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
             b = QtCore.QRectF(img.right() - 4 - w, img.top() + 4, w, fms.height() + 2)
             p.setPen(QtCore.Qt.NoPen)
             p.setBrush(QtGui.QColor(0, 0, 0, 150))
-            p.drawRoundedRect(b, 2, 2)
+            p.drawRoundedRect(b, 5, 5)
             p.setPen(QtGui.QColor(C["yellow"] if pr["pop"] == "국내" else C["blue"]))
             p.drawText(b, QtCore.Qt.AlignCenter, t)
         if pr["id"] in self.favs:
@@ -791,7 +874,7 @@ class TargetBox(QtWidgets.QFrame):
             name, h, kind, n = it
             fr = QtWidgets.QFrame()
             fr.setObjectName("tchip")
-            fr.setStyleSheet("QFrame#tchip{background:%s;border:1px solid %s;border-radius:3px;}" % (C["chip"], C["lime"]))
+            fr.setStyleSheet("QFrame#tchip{background:%s;border:1px solid %s;border-radius:10px;}" % (C["chip"], C["lime"]))
             hl = QtWidgets.QHBoxLayout(fr)
             hl.setContentsMargins(8, 1, 2, 1)
             hl.setSpacing(2)
@@ -980,7 +1063,7 @@ class HomePage(QtWidgets.QWidget):
         self.preview = QtWidgets.QLabel()
         self.preview.setFixedHeight(126)
         self.preview.setAlignment(QtCore.Qt.AlignCenter)
-        self.preview.setStyleSheet("background:#333;border-radius:3px;")
+        self.preview.setStyleSheet("background:%s;border-radius:10px;" % C["field"])
         v.addWidget(self.preview)
         nm = QtWidgets.QHBoxLayout()
         self.pName = label("", bold=True, size=4)
@@ -1048,7 +1131,7 @@ class HomePage(QtWidgets.QWidget):
         for col in (C["lime"], C["yellow"], "#5EA8F0", "#F2F2F2"):
             s = QtWidgets.QLabel()
             s.setFixedSize(18, 18)
-            s.setStyleSheet("background:%s;border-radius:2px;" % col)
+            s.setStyleSheet("background:%s;border-radius:7px;" % col)
             s.setToolTip("포인트 색은 " + NEXT)
             sw.addWidget(s)
         sw.addStretch(1)
@@ -1387,7 +1470,7 @@ class Timeline(QtWidgets.QWidget):
             rr = self._row_rect(i)
             p.setPen(QtGui.QColor(C["text"] if name == "객체" else "#8A8A8A"))
             p.drawText(QtCore.QRectF(10, rr.top(), left - 16, rr.height()), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, name)
-            p.fillRect(rr.adjusted(0, 3, 0, -3), QtGui.QColor("#363636"))
+            p.fillRect(rr.adjusted(0, 3, 0, -3), QtGui.QColor("#2C2C2C"))
             if name != "객체":
                 p.setPen(QtGui.QColor("#767676"))
                 p.drawText(rr.adjusted(0, 0, -10, 0), QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, "다음 버전")
@@ -1414,7 +1497,7 @@ class Timeline(QtWidgets.QWidget):
             b = QtCore.QRectF(max(left, min(x - bw / 2, self.width() - bw - 2)), R + 2, bw, fm.height() + 2)
             p.setPen(QtCore.Qt.NoPen)
             p.setBrush(QtGui.QColor(C["yellow"]))
-            p.drawRoundedRect(b, 2, 2)
+            p.drawRoundedRect(b, 5, 5)
             p.setPen(QtGui.QColor("#1E1E1E"))
             p.drawText(b, QtCore.Qt.AlignCenter, t)
         p.end()
@@ -1677,6 +1760,7 @@ class EditorPage(QtWidgets.QWidget):
         def combo(items):
             c = QtWidgets.QComboBox()
             c.addItems(items)
+            c.setMinimumWidth(170)
             c.currentIndexChanged.connect(self.changed)
             return c
 
@@ -2200,13 +2284,13 @@ class SceneDelegate(QtWidgets.QStyledItemDelegate):
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.setPen(QtGui.QPen(QtGui.QColor(C["lime"]), 2) if on else QtCore.Qt.NoPen)
         p.setBrush(QtGui.QColor(C["cardOn"] if (on or hover) else C["card"]))
-        p.drawRoundedRect(QtCore.QRectF(r).adjusted(1, 1, -1, -1), 3, 3)
+        p.drawRoundedRect(QtCore.QRectF(r).adjusted(1, 1, -1, -1), 12, 12)
         img = QtCore.QRectF(r.left() + 5, r.top() + 5, r.width() - 10, int((r.width() - 10) * 0.5))
         grad = QtGui.QLinearGradient(img.topLeft(), img.bottomLeft())
         grad.setColorAt(0, QtGui.QColor(sc["mood"][0]))
         grad.setColorAt(1, QtGui.QColor(sc["mood"][1]))
         path = QtGui.QPainterPath()
-        path.addRoundedRect(img, 2, 2)
+        path.addRoundedRect(img, 9, 9)
         p.fillPath(path, grad)
         p.setClipPath(path)
         # 바닥
@@ -2244,7 +2328,7 @@ class SceneDelegate(QtWidgets.QStyledItemDelegate):
         p.setFont(fs)
         tag = QtCore.QRectF(img.left() + 4, img.top() + 4, fms.horizontalAdvance(sc["cat"]) + 10, fms.height() + 2)
         p.setBrush(QtGui.QColor(0, 0, 0, 140))
-        p.drawRoundedRect(tag, 2, 2)
+        p.drawRoundedRect(tag, 5, 5)
         p.setPen(QtGui.QColor("#EDEDED"))
         p.drawText(tag, QtCore.Qt.AlignCenter, sc["cat"])
         if on:
@@ -2369,7 +2453,7 @@ class ScenePage(QtWidgets.QWidget):
         v.addWidget(self.pParts)
         self.liveBox = QtWidgets.QLabel()
         self.liveBox.setWordWrap(True)
-        self.liveBox.setStyleSheet("background:#4F4B22;border:1px solid %s;border-radius:3px;padding:6px 8px;color:#FFF7B0;" % C["yellow"])
+        self.liveBox.setStyleSheet("background:#4F4B22;border:1px solid %s;border-radius:10px;padding:6px 8px;color:#FFF7B0;" % C["yellow"])
         v.addWidget(self.liveBox)
         v.addSpacing(4)
         v.addWidget(label("3. 간단 조절", bold=True))
@@ -2671,7 +2755,7 @@ class LogWindow(QtWidgets.QWidget):
 
         self.detail = QtWidgets.QFrame()
         self.detail.setObjectName("det")
-        self.detail.setStyleSheet("QFrame#det{background:#4A3434;border:1px solid %s;border-radius:3px;}" % C["err"])
+        self.detail.setStyleSheet("QFrame#det{background:#4A3434;border:1px solid %s;border-radius:10px;}" % C["err"])
         dv = QtWidgets.QHBoxLayout(self.detail)
         dv.setContentsMargins(12, 8, 8, 8)
         self.detailLbl = QtWidgets.QLabel()
@@ -2812,15 +2896,23 @@ class SIMOriWindow(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent, QtCore.Qt.Window)
         self.setObjectName("SIMOri")
+        # 글꼴: 함께 설치한 Pretendard (없으면 맑은 고딕)
+        fam = []
+        for fn in ("Pretendard-Regular.otf", "Pretendard-Bold.otf"):
+            fid = QtGui.QFontDatabase.addApplicationFont(os.path.join(HERE, "ui", fn))
+            if fid >= 0:
+                fam += QtGui.QFontDatabase.applicationFontFamilies(fid)
         f = QtGui.QFont(self.font())
         try:
-            f.setFamilies(["Segoe UI", "Malgun Gothic", "맑은 고딕"])
+            f.setFamilies(list(dict.fromkeys(fam + ["Malgun Gothic", "맑은 고딕"])))
         except AttributeError:
-            f.setFamily("Malgun Gothic")
+            f.setFamily(fam[0] if fam else "Malgun Gothic")
         f.setStyleStrategy(QtGui.QFont.PreferAntialias)
-        if f.pointSizeF() < 9:
-            f.setPointSizeF(9)
+        f.setPointSizeF(max(9.5, f.pointSizeF()))
         self.setFont(f)
+        logo = os.path.join(HERE, "ui", "logo.png")
+        if os.path.isfile(logo):
+            self.setWindowIcon(QtGui.QIcon(logo))
         self.setStyleSheet(QSS)
         self.resize(1300, 820)
         self.setMinimumSize(1180, 680)
@@ -2838,6 +2930,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        root.addWidget(self._header())
         body = QtWidgets.QHBoxLayout()
         body.setSpacing(0)
         root.addLayout(body, 1)
@@ -2866,6 +2959,29 @@ class SIMOriWindow(QtWidgets.QWidget):
         self.updTimer.timeout.connect(self.auto_update_check)
         self.updTimer.start(30 * 60 * 1000)  # 창을 켜 둔 동안 30분마다 확인
 
+    # ---- 맨 위 얇은 머리줄 (로고 · 이름) ---------------------------------------
+    def _header(self):
+        fr = QtWidgets.QFrame()
+        fr.setObjectName("header")
+        fr.setFixedHeight(30)
+        h = QtWidgets.QHBoxLayout(fr)
+        h.setContentsMargins(12, 0, 12, 0)
+        h.setSpacing(8)
+        logo = QtWidgets.QLabel()
+        pm = QtGui.QPixmap(os.path.join(HERE, "ui", "logo.png"))
+        if not pm.isNull():
+            dpr = self.devicePixelRatioF() if hasattr(self, "devicePixelRatioF") else 1.0
+            pm = pm.scaledToHeight(int(17 * dpr), QtCore.Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(dpr)
+            logo.setPixmap(pm)
+        h.addWidget(logo)
+        h.addWidget(label("SIMOri", bold=True, size=1))
+        h.addWidget(label("시모리", muted=True))
+        h.addStretch(1)
+        self.headerPage = label("", muted=True)
+        h.addWidget(self.headerPage)
+        return fr
+
     # ---- 왼쪽 메뉴 ------------------------------------------------------
     def _rail(self):
         fr = QtWidgets.QFrame()
@@ -2877,17 +2993,17 @@ class SIMOriWindow(QtWidgets.QWidget):
         st = self.style()
         self.railGroup = QtWidgets.QButtonGroup(self)
         items = [
-            ("프리셋", QtWidgets.QStyle.SP_FileDialogContentsView, 0),
-            ("상세 편집", QtWidgets.QStyle.SP_FileDialogDetailedView, 1),
-            ("씬스틸러", QtWidgets.QStyle.SP_DesktopIcon, 2),
-            ("내 프리셋", QtWidgets.QStyle.SP_DialogSaveButton, None),
-            ("설정", QtWidgets.QStyle.SP_FileDialogInfoView, None),
+            ("프리셋", "grid", 0),
+            ("상세 편집", "sliders", 1),
+            ("씬스틸러", "scene", 2),
+            ("내 프리셋", "star", None),
+            ("설정", "gear", None),
         ]
         for t, icon, page in items:
             b = QtWidgets.QToolButton()
             b.setObjectName("railBtn")
             b.setText(t)
-            b.setIcon(st.standardIcon(icon))
+            b.setIcon(line_icon(icon))
             b.setIconSize(QtCore.QSize(20, 20))
             b.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon)
             b.setFixedSize(66, 58)
@@ -2908,7 +3024,10 @@ class SIMOriWindow(QtWidgets.QWidget):
         b = self.railGroup.button(i)
         if b:
             b.setChecked(True)
-        self.setWindowTitle("SIMOri 시모리 - %s  v%s" % (["프리셋", "상세 편집", "씬스틸러"][i], VERSION))
+        name = ["프리셋", "상세 편집", "씬스틸러"][i]
+        self.setWindowTitle("SIMOri 시모리 - %s  v%s" % (name, VERSION))
+        if hasattr(self, "headerPage"):
+            self.headerPage.setText(name)
 
     # ---- 새 버전 알림 줄 ----------------------------------------------------
     def _notice(self):
@@ -3069,7 +3188,7 @@ if IN_MAX:
 elif __name__ == "__main__":
     import sys
     app = QtWidgets.QApplication(sys.argv)
-    app.setFont(QtGui.QFont("Noto Sans CJK KR", int(os.environ.get("FS", "9"))))
+    app.setFont(QtGui.QFont("Noto Sans CJK KR", int(os.environ.get("FS", "9"))))  # 창에서 Pretendard 로 바뀜
     win = show()
     if len(sys.argv) > 1:  # 화면 캡처: simori_ui.py out.png [0|1|log]
         page = sys.argv[2] if len(sys.argv) > 2 else "0"

@@ -6,5 +6,5 @@ V=$(head -1 version.txt | tr -d '\r ')
 grep -q "SIMOri_ver = \"$V\"" src/SIMOri.ms || { echo "버전 불일치: version.txt=$V"; exit 1; }
 mkdir -p dist
 rm -f dist/SIMOri.mzp
-(cd src && zip -q -X -r ../dist/SIMOri.mzp mzp.run install.ms SIMOri.ms SID-SIMOri.mcr header.png simori_ui.py presets.json thumbs)
+(cd src && zip -q -X -r ../dist/SIMOri.mzp mzp.run install.ms SIMOri.ms SID-SIMOri.mcr header.png simori_ui.py presets.json thumbs ui)
 echo "dist/SIMOri.mzp v$V"

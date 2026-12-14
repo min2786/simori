@@ -64,3 +64,10 @@ thumbs/fp57.jpg
 thumbs/fp58.jpg
 thumbs/fp59.jpg
 thumbs/fp60.jpg
+ui/OFL.txt
+ui/Pretendard-Bold.otf
+ui/Pretendard-Regular.otf
+ui/arrow_down.png
+ui/arrow_up.png
+ui/check.png
+ui/logo.png
