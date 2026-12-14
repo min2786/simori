@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 # Max 기본 회색 테마에 맞춘 색. 라임은 선택과 적용에만 쓴다.
 C = {
@@ -193,13 +193,14 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
         self.pix = pix  # id -> QPixmap
 
     def sizeHint(self, option, index):
-        return self.view.gridSize() - QtCore.QSize(12, 12)
+        return self.view.gridSize()
 
     def paint(self, p, option, index):
         pr = index.data(ROLE_P)
         if not pr:
             return
-        r = option.rect.adjusted(2, 2, -2, -2)
+        g = self.view.gridSize()
+        r = QtCore.QRect(option.rect.left() + GAP // 2, option.rect.top() + GAP // 2, g.width() - GAP, g.height() - GAP)
         on = bool(option.state & QtWidgets.QStyle.State_Selected)
         hover = bool(option.state & QtWidgets.QStyle.State_MouseOver)
         p.save()
@@ -246,7 +247,7 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
         p.setPen(QtGui.QColor("#D0D0D0"))
         p.drawText(QtCore.QRect(r.right() - 9 - lw, y, lw, fm.height()), QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, lenTxt)
 
-        y2 = y + fm.height() + 3
+        y2 = y + fm.height() + 4
         p.setPen(QtGui.QColor(C["muted"]))
         p.drawText(QtCore.QRect(r.left() + 9, y2, r.width() - 18, fm2.height() + 4), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, pr["tag"])
         if pr.get("pop"):
@@ -260,6 +261,9 @@ class CardDelegate(QtWidgets.QStyledItemDelegate):
             p.setPen(QtGui.QColor(C["yellow"] if dom else C["blue"]))
             p.drawText(b, QtCore.Qt.AlignCenter, t)
         p.restore()
+
+
+GAP = 12  # 카드 사이 간격
 
 
 class Grid(QtWidgets.QListWidget):
@@ -281,11 +285,20 @@ class Grid(QtWidgets.QListWidget):
         self.setItemDelegate(CardDelegate(self, pix))
 
     def resizeEvent(self, e):
-        w = self.viewport().width() - 2
-        cw = max(180, w // self.COLS)
-        fh = QtGui.QFontMetrics(self.font()).height()
-        self.setGridSize(QtCore.QSize(cw, int((cw - 24) * 0.42) + fh * 2 + 34))
+        self.relayout()
         super().resizeEvent(e)
+
+    def relayout(self):
+        w = self.viewport().width() - 2
+        cw = max(190, w // self.COLS)
+        fn = QtGui.QFont(self.font())
+        fn.setPointSizeF(fn.pointSizeF() + 1.5)
+        fn.setBold(True)
+        h_name = QtGui.QFontMetrics(fn).height()
+        h_small = QtGui.QFontMetrics(self.font()).height()
+        img_h = int((cw - GAP - 12) * 0.42)
+        # 카드 = 여백6 + 사진 + 8 + 이름 + 4 + 분류줄(+4) + 아래 여백 10, 바깥 간격 GAP
+        self.setGridSize(QtCore.QSize(cw, 6 + img_h + 8 + h_name + 4 + h_small + 4 + 10 + GAP))
 
 
 # --------------------------------------------------------------------------
@@ -384,6 +397,15 @@ class SIMOriWindow(QtWidgets.QWidget):
         super().__init__(parent, QtCore.Qt.Window)
         self.setObjectName("SIMOri")
         self.setWindowTitle("SIMOri 시모리 - 프리셋  v" + VERSION)
+        f = QtGui.QFont(self.font())
+        try:
+            f.setFamilies(["Segoe UI", "Malgun Gothic", "맑은 고딕"])
+        except AttributeError:
+            f.setFamily("Malgun Gothic")
+        f.setStyleStrategy(QtGui.QFont.PreferAntialias)
+        if f.pointSizeF() < 9:
+            f.setPointSizeF(9)
+        self.setFont(f)
         self.setStyleSheet(QSS)
         self.resize(1300, 820)
         self.setMinimumSize(1060, 640)
@@ -1013,7 +1035,7 @@ if IN_MAX:
 elif __name__ == "__main__":
     import sys
     app = QtWidgets.QApplication(sys.argv)
-    app.setFont(QtGui.QFont("Noto Sans CJK KR", 9))
+    app.setFont(QtGui.QFont("Noto Sans CJK KR", int(__import__("os").environ.get("FS","9"))))
     win = show()
     if len(sys.argv) > 1:  # 화면 캡처
         def grab():
