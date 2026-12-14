@@ -1,6 +1,6 @@
 ﻿/*
-  SIMOri (시모리) - SID MoGraph  v0.2.0
-  3ds Max 2027 용. 순수 MAXScript (.NET / Python / V-Ray 함수 사용 안 함).
+  SIMOri (시모리) - SID MoGraph  v0.3.0
+  3ds Max 2027 용. 엔진은 MAXScript, 프리셋 화면은 Max 내장 Qt(simori_ui.py). V-Ray 함수는 쓰지 않는다.
 
   설계 원칙
   - 결과는 일반 키프레임으로만 남긴다. 렌더 중에 도는 콜백이 없다.
@@ -9,6 +9,7 @@
 */
 
 global SIMOriUI
+global SIMOri_noDialog
 try (destroyDialog SIMOriUI) catch ()
 
 -- 설정값 ------------------------------------------------------------------
@@ -107,7 +108,7 @@ global SIMOri_detach
 global SIMOri_presetParams
 global SIMOri_trace = ""
 
-SIMOri_ver = "0.2.0"
+SIMOri_ver = "0.3.0"
 SIMOri_A_RIG = 827410001 -- 부품: 소속 ID
 SIMOri_A_TM = 827410002 -- 부품: 원래 트랜스폼
 SIMOri_A_HND = 827410003 -- 부품: 노드 핸들 (복제본 구분용)
@@ -179,22 +180,43 @@ fn SIMOri_checkUpdate =
 		)
 	)
 )
-fn SIMOri_installUpdate newVer =
+-- 설치 파일 목록 (저장소의 files.txt). 받지 못하면 기본 목록을 쓴다
+fn SIMOri_manifest =
+(
+	local s = SIMOri_get (SIMOri_updBase + "src/files.txt")
+	local out = #()
+	if s != undefined do for l in (filterString s "\r\n") where (trimLeft l) != "" and l[1] != "#" do append out (trimRight (trimLeft l))
+	if out.count == 0 do out = #("SIMOri.ms", "header.png", "SID-SIMOri.mcr")
+	out
+)
+-- 저장소 경로(src 기준) → 이 PC 에 놓일 경로
+fn SIMOri_localPath f =
+(
+	if (toLower f) == "sid-simori.mcr" then ((getDir #userMacros) + "\\" + f)
+	else ((getDir #userScripts) + "\\SIMOri\\" + (substituteString f "/" "\\"))
+)
+fn SIMOri_download files dstFn =
 (
 	SIMOri_tls()
-	local dst = (getDir #userScripts) + "\\SIMOri\\"
-	local tmp = (getDir #temp) + "\\SIMOri_update\\"
-	makeDir dst all:true
-	makeDir tmp all:true
-	local files = #("SIMOri.ms", "header.png", "SID-SIMOri.mcr")
-	local ok = true
 	local wc = dotNetObject "System.Net.WebClient"
 	wc.Headers.Add "User-Agent" "SIMOri"
+	local ok = true
 	for f in files while ok do
 	(
-		try (wc.DownloadFile (SIMOri_updBase + "src/" + f + "?t=" + (timeStamp() as string)) (tmp + f))
+		local t = dstFn f
+		makeDir (getFilenamePath t) all:true
+		try (wc.DownloadFile (SIMOri_updBase + "src/" + f + "?t=" + (timeStamp() as string)) t)
 		catch (ok = false)
 	)
+	ok
+)
+fn SIMOri_tmpPath f = ((getDir #temp) + "\\SIMOri_update\\" + (substituteString f "/" "\\"))
+fn SIMOri_installUpdate newVer =
+(
+	local files = SIMOri_manifest()
+	local tmp = (getDir #temp) + "\\SIMOri_update\\"
+	makeDir tmp all:true
+	local ok = SIMOri_download files SIMOri_tmpPath
 	if ok do
 	(
 		local txt = try ((dotNetClass "System.IO.File").ReadAllText (tmp + "SIMOri.ms")) catch ""
@@ -204,12 +226,24 @@ fn SIMOri_installUpdate newVer =
 	(
 		for f in files do
 		(
-			local t = if f == "SID-SIMOri.mcr" then ((getDir #userMacros) + "\\" + f) else (dst + f)
+			local t = SIMOri_localPath f
+			makeDir (getFilenamePath t) all:true
 			if doesFileExist t do deleteFile t
-			if not (copyFile (tmp + f) t) do ok = false
+			if not (copyFile (tmp + (substituteString f "/" "\\")) t) do ok = false
 		)
 	)
 	ok
+)
+-- 예전 버전에서 업데이트해 새 파일이 빠졌으면 받아 온다
+fn SIMOri_ensureFiles =
+(
+	local need = #("simori_ui.py", "presets.json")
+	local miss = for f in need where not (doesFileExist (SIMOri_localPath f)) collect f
+	if miss.count > 0 do
+	(
+		local files = for f in SIMOri_manifest() where not (doesFileExist (SIMOri_localPath f)) collect f
+		SIMOri_download files SIMOri_localPath
+	)
 )
 fn SIMOri_todayKey = (try (((dotNetClass "System.DateTime").Now).ToString "yyyyMMdd") catch "")
 
@@ -842,8 +876,90 @@ fn SIMOri_presetParams idx startF =
 )
 
 
+-- 프리셋 화면(simori_ui.py) 연결 ---------------------------------------------
+-- 돌려주는 값은 "키=값;키=값" 문자열 (Python 에서 읽기 쉽게)
+fn SIMOri_usableSel = (for n in (selection as array) where (SIMOri_usable n) collect n)
+fn SIMOri_selInfo =
+(
+	local sel = selection as array
+	local heads = for n in sel where (isGroupHead n) and n.parent == undefined collect n
+	local parts = SIMOri_usableSel()
+	local nm = if heads.count == 1 then heads[1].name else if parts.count > 0 then parts[1].name else ""
+	"name=" + nm + ";count=" + (parts.count as string) + ";groups=" + (heads.count as string)
+)
+fn SIMOri_rigOfSel =
+(
+	local h = undefined
+	for n in (selection as array) while h == undefined do
+	(
+		if (getAppData n SIMOri_A_ID) != undefined then h = n
+		else
+		(
+			local rid = getAppData n SIMOri_A_RIG
+			if rid != undefined do for g in SIMOri_getRigs() where (getAppData g SIMOri_A_ID) == rid do h = g
+		)
+	)
+	h
+)
+-- 원하는 전체 길이에 맞춰 시차를 정한다
+fn SIMOri_fitLength p n total =
+(
+	local body = total - p.dur - (if p.mode == 3 then p.holdF else 0)
+	p.stag = if n > 1 then (amax 0 (amin 30 ((body / (n - 1)) as integer))) else 0
+	p
+)
+fn SIMOri_extendRange last =
+(
+	if last != undefined and last > animationRange.end.frame do animationRange = interval animationRange.start (last as integer)
+)
+fn SIMOri_pyApply paramStr total =
+(
+	local p = execute ("SIMOriParams " + paramStr)
+	local h = SIMOri_rigOfSel()
+	local r = ""
+	if h != undefined then
+	(
+		local n = (SIMOri_getParts h).count
+		SIMOri_fitLength p n total
+		local last = SIMOri_bake h p
+		SIMOri_extendRange last
+		r = "mode=rebake;rig=" + h.name + ";count=" + (n as string) + ";end=" + (last as string)
+	)
+	else
+	(
+		local n = (SIMOri_usableSel()).count
+		SIMOri_fitLength p n total
+		local res = SIMOri_create p
+		local nm = if res[1] != undefined then res[1].name else ""
+		local last = if res[1] != undefined then (p.startF + (n - 1) * p.stag + p.dur + (if p.mode == 3 then p.holdF else 0)) else 0
+		SIMOri_extendRange last
+		r = "mode=new;rig=" + nm + ";count=" + (res[2] as string) + ";used=" + (res[3] as string) + ";anim=" + (res[4] as string) + ";bad=" + (res[5] as string) + ";end=" + (last as string)
+	)
+	r
+)
+fn SIMOri_pyRebake rigName paramStr total =
+(
+	local h = getNodeByName rigName
+	if h == undefined or (getAppData h SIMOri_A_ID) == undefined then "mode=gone"
+	else
+	(
+		local p = execute ("SIMOriParams " + paramStr)
+		local n = (SIMOri_getParts h).count
+		SIMOri_fitLength p n total
+		local last = SIMOri_bake h p
+		SIMOri_extendRange last
+		"mode=rebake;rig=" + h.name + ";count=" + (n as string) + ";end=" + (last as string)
+	)
+)
+fn SIMOri_pyRelease rigName =
+(
+	local h = getNodeByName rigName
+	if h != undefined and (getAppData h SIMOri_A_ID) != undefined do SIMOri_release h
+	"ok"
+)
+
 -- 화면 --------------------------------------------------------------------
-rollout SIMOriUI "SIMOri 시모리  v0.2.0" width:568 height:540
+rollout SIMOriUI "SIMOri 시모리  v0.3.0" width:568 height:540
 (
 	imgTag imgHead "" pos:[0,0] width:568 height:60
 	label tddRig "묶음" pos:[12,78]
@@ -1173,4 +1289,10 @@ rollout SIMOriUI "SIMOri 시모리  v0.2.0" width:568 height:540
 	)
 )
 
-createDialog SIMOriUI style:#(#style_titlebar, #style_sysmenu, #style_minimizebox)
+fn SIMOri_openClassic =
+(
+	try (destroyDialog SIMOriUI) catch ()
+	createDialog SIMOriUI style:#(#style_titlebar, #style_sysmenu, #style_minimizebox)
+)
+if SIMOri_noDialog != true do SIMOri_openClassic()
+SIMOri_noDialog = false
