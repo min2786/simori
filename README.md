@@ -2,6 +2,8 @@
 
 3ds Max 2027용 모그라프 플러그인 (V-Ray 호환).
 
+> After Effects 2026용 **시모리 에프터이펙트** 는 [ae/](ae/README.md) 폴더에 있습니다.
+
 ## 처음 설치
 1. [dist/SIMOri.mzp](dist/SIMOri.mzp) 를 내려받습니다.
 2. 3ds Max 화면에 끌어다 놓습니다.
