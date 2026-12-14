@@ -1,5 +1,5 @@
 ﻿/*
-  SIMOri (시모리) - SID MoGraph  v0.4.0
+  SIMOri (시모리) - SID MoGraph  v0.5.0
   3ds Max 2027 용. 엔진은 MAXScript, 프리셋 화면은 Max 내장 Qt(simori_ui.py). V-Ray 함수는 쓰지 않는다.
 
   설계 원칙
@@ -108,7 +108,7 @@ global SIMOri_detach
 global SIMOri_presetParams
 global SIMOri_trace = ""
 
-SIMOri_ver = "0.4.0"
+SIMOri_ver = "0.5.0"
 SIMOri_A_RIG = 827410001 -- 부품: 소속 ID
 SIMOri_A_TM = 827410002 -- 부품: 원래 트랜스폼
 SIMOri_A_HND = 827410003 -- 부품: 노드 핸들 (복제본 구분용)
@@ -993,8 +993,243 @@ fn SIMOri_pyTime = ("s=" + ((animationRange.start.frame as integer) as string) +
 fn SIMOri_pySetTime f = (sliderTime = f; "ok")
 fn SIMOri_pyExtend f = (SIMOri_extendRange f; "ok")
 
+
+
+-- 대상 목록 (화면의 '1. 오브젝트나 그룹') ---------------------------------------
+-- 맨 위 그룹은 그룹 하나로, 그룹 밖 오브젝트는 하나씩
+fn SIMOri_members g =
+(
+	local out = #()
+	local stack = #(g)
+	while stack.count > 0 do
+	(
+		local x = stack[stack.count]
+		deleteItem stack stack.count
+		for c in x.children do (append out c; append stack c)
+	)
+	out
+)
+fn SIMOri_topGroup n =
+(
+	local g = undefined
+	local p = n
+	while p != undefined do
+	(
+		if isGroupHead p do g = p
+		p = p.parent
+	)
+	g
+)
+-- "이름|핸들|g 또는 o|부품 수;..."
+fn SIMOri_pySelList =
+(
+	local seen = #()
+	local out = ""
+	for n in (selection as array) do
+	(
+		local g = SIMOri_topGroup n
+		local e = if g != undefined then g else n
+		if (findItem seen e) == 0 and (g != undefined or (SIMOri_usable n)) do
+		(
+			append seen e
+			local cnt = if g != undefined then (for m in (SIMOri_members g) where (SIMOri_usable m) collect m).count else 1
+			out += e.name + "|" + (e.inode.handle as string) + "|" + (if g != undefined then "g" else "o") + "|" + (cnt as string) + ";"
+		)
+	)
+	out
+)
+-- 핸들 목록 "1,2,3" 의 부품을 선택한다 (그룹은 안의 부품 전부). 돌려주는 값: 선택한 부품 수
+fn SIMOri_pySelectHandles hs =
+(
+	local nodes = #()
+	for t in (filterString hs ",") do
+	(
+		local n = maxOps.getNodeByHandle (t as integer)
+		if n != undefined and (isValidNode n) do
+		(
+			if isGroupHead n then (for m in (SIMOri_members n) where (SIMOri_usable m) do appendIfUnique nodes m)
+			else if (SIMOri_usable n) do appendIfUnique nodes n
+		)
+	)
+	if nodes.count > 0 then select nodes else clearSelection()
+	redrawViews()
+	nodes.count as string
+)
+-- 살아 있는 핸들만 "1,2"
+fn SIMOri_pyAlive hs =
+(
+	local out = #()
+	for t in (filterString hs ",") do
+	(
+		local n = maxOps.getNodeByHandle (t as integer)
+		if n != undefined and (isValidNode n) do append out t
+	)
+	local s = ""
+	for i = 1 to out.count do s += (if i > 1 then "," else "") + out[i]
+	s
+)
+
+-- 씬스틸러 (V-Ray 씬 만들기) ------------------------------------------------
+-- 만든 것은 모두 레이어 "SIMOri_씬" 에 넣는다. 지우기는 이 레이어만 지우고 배경을 되돌린다.
+global SIMOri_scLayerName = "SIMOri_씬"
+global SIMOri_scEnvSaved
+fn SIMOri_scHasVRay = ((execute "VRayLight") != undefined)
+fn SIMOri_scLayer =
+(
+	local L = LayerManager.getLayerFromName SIMOri_scLayerName
+	if L == undefined do L = LayerManager.newLayerFromName SIMOri_scLayerName
+	L
+)
+fn SIMOri_scAdd n = ((SIMOri_scLayer()).addNode n; n)
+fn SIMOri_scNodes =
+(
+	local L = LayerManager.getLayerFromName SIMOri_scLayerName
+	local arr = #()
+	if L != undefined do L.nodes &arr
+	arr
+)
+fn SIMOri_scSaveEnv =
+(
+	if SIMOri_scEnvSaved == undefined do SIMOri_scEnvSaved = #(backgroundColor, environmentMap, useEnvironmentMap)
+)
+fn SIMOri_scRestoreEnv =
+(
+	if SIMOri_scEnvSaved != undefined do
+	(
+		backgroundColor = SIMOri_scEnvSaved[1]
+		environmentMap = SIMOri_scEnvSaved[2]
+		useEnvironmentMap = SIMOri_scEnvSaved[3]
+		SIMOri_scEnvSaved = undefined
+	)
+)
+fn SIMOri_scClear =
+(
+	local arr = SIMOri_scNodes()
+	local n = arr.count
+	undo "SIMOri 씬" on
+	(
+		-- 타깃까지 같이 지운다
+		local more = #()
+		for o in arr where isValidNode o do (try (if o.target != undefined do append more o.target) catch ())
+		delete (for o in (arr + more) where isValidNode o collect o)
+		SIMOri_scRestoreEnv()
+	)
+	redrawViews()
+	n as string
+)
+-- 대상 크기: 선택한 형상(없으면 장면의 형상 전부). 시모리 씬 레이어는 뺀다
+fn SIMOri_scBBox =
+(
+	local L = LayerManager.getLayerFromName SIMOri_scLayerName
+	local pool = for o in (selection as array) where (SIMOri_usable o) collect o
+	if pool.count == 0 do pool = for o in geometry where (SIMOri_usable o) and not o.isHidden collect o
+	if L != undefined do pool = for o in pool where o.layer.name != SIMOri_scLayerName collect o
+	if pool.count == 0 then ""
+	else
+	(
+		local mn = pool[1].min
+		local mx = pool[1].max
+		for o in pool do
+		(
+			local a = o.min
+			local b = o.max
+			mn = [amin mn.x a.x, amin mn.y a.y, amin mn.z a.z]
+			mx = [amax mx.x b.x, amax mx.y b.y, amax mx.z b.z]
+		)
+		(mn.x as string) + "," + (mn.y as string) + "," + (mn.z as string) + "," + (mx.x as string) + "," + (mx.y as string) + "," + (mx.z as string) + "," + (pool.count as string)
+	)
+)
+fn SIMOri_scAim n pos tgt =
+(
+	local z = normalize (pos - tgt)
+	local m = matrixFromNormal z
+	m.row4 = pos
+	n.transform = m
+)
+-- kind: "plane" | "sphere" | "dome"
+fn SIMOri_scLight kind pos tgt mult kelvin s0 s1 nm =
+(
+	local L = case kind of
+	(
+		"dome": VRayLight type:1
+		"sphere": VRayLight type:2
+		default: VRayLight type:0
+	)
+	L.multiplier = mult
+	try (L.size0 = s0; L.size1 = s1) catch ()
+	if kelvin > 0 do
+	(
+		try (L.color_mode = 1) catch ()
+		try (L.color_temperature = kelvin) catch (try (L.temperature = kelvin) catch ())
+	)
+	try (L.invisible = true) catch ()
+	if kind == "dome" then L.pos = tgt else SIMOri_scAim L pos tgt
+	L.name = uniqueName ("SIMOri_" + nm)
+	SIMOri_scAdd L
+	"ok"
+)
+fn SIMOri_scSun pos tgt power =
+(
+	local t = Targetobject pos:tgt
+	local sun = VRaySun pos:pos target:t
+	try (sun.intensity_multiplier = power) catch ()
+	try (sun.size_multiplier = 3.0) catch ()
+	sun.name = uniqueName "SIMOri_태양"
+	t.name = sun.name + ".Target"
+	SIMOri_scAdd sun
+	SIMOri_scAdd t
+	SIMOri_scSaveEnv()
+	local sky = VRaySky()
+	try (sky.manual_sun_node = true; sky.sun_node = sun; sky.sun_intensity_multiplier = power) catch ()
+	environmentMap = sky
+	useEnvironmentMap = true
+	"ok"
+)
+fn SIMOri_scBackground col =
+(
+	SIMOri_scSaveEnv()
+	backgroundColor = col
+	useEnvironmentMap = false
+	"ok"
+)
+fn SIMOri_scCamera pos tgt fovDeg setView =
+(
+	local t = Targetobject pos:tgt
+	local cam = Targetcamera fov:fovDeg pos:pos target:t
+	cam.name = uniqueName "SIMOri_카메라"
+	t.name = cam.name + ".Target"
+	SIMOri_scAdd cam
+	SIMOri_scAdd t
+	if setView do (try (viewport.setCamera cam) catch ())
+	"ok"
+)
+fn SIMOri_scMtl col refl gloss nm =
+(
+	local m
+	if (execute "VRayMtl") != undefined then
+	(
+		m = VRayMtl()
+		m.diffuse = col
+		m.reflection = color refl refl refl
+		m.reflection_glossiness = gloss
+	)
+	else m = Standardmaterial diffuse:col
+	m.name = "SIMOri_" + nm
+	m
+)
+fn SIMOri_scMesh nm verts faces col refl gloss =
+(
+	local m = mesh vertices:verts faces:faces
+	for f = 1 to m.numfaces do setFaceSmoothGroup m f 1
+	update m
+	m.material = SIMOri_scMtl col refl gloss nm
+	m.name = uniqueName ("SIMOri_" + nm)
+	SIMOri_scAdd m
+	"ok"
+)
+
 -- 화면 --------------------------------------------------------------------
-rollout SIMOriUI "SIMOri 시모리  v0.4.0" width:568 height:540
+rollout SIMOriUI "SIMOri 시모리  v0.5.0" width:568 height:540
 (
 	imgTag imgHead "" pos:[0,0] width:568 height:60
 	label tddRig "묶음" pos:[12,78]

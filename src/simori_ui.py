@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 # Max 기본 회색 테마. 라임은 선택과 적용에만, 노랑은 바뀐 값·알림에만 쓴다.
 C = {
@@ -184,6 +184,28 @@ class Engine(object):
         if not self.ok:
             return {"name": "Product_A", "count": "38", "groups": "1"}
         return kv(rt.SIMOri_selInfo())
+
+    def sel_list(self):
+        """지금 뷰포트 선택 → [(이름, 핸들, 'g'|'o', 부품 수)]"""
+        if not self.ok:
+            return [("Car_A", "101", "g", 24), ("Logo_SID", "102", "o", 1)]
+        out = []
+        for part in str(rt.SIMOri_pySelList()).split(";"):
+            p = part.split("|")
+            if len(p) == 4:
+                out.append((p[0], p[1], p[2], int(p[3] or 0)))
+        return out
+
+    def select_handles(self, handles):
+        if not self.ok:
+            return 38
+        return int(str(rt.SIMOri_pySelectHandles(",".join(handles))) or 0)
+
+    def alive(self, handles):
+        if not self.ok:
+            return list(handles)
+        s = str(rt.SIMOri_pyAlive(",".join(handles)))
+        return [h for h in s.split(",") if h]
 
     def apply(self, params, total):
         if not self.ok:
@@ -638,6 +660,163 @@ class Grid(QtWidgets.QListWidget):
             self.setGridSize(size)
 
 
+
+class TargetBox(QtWidgets.QFrame):
+    """1. 대상 고르기
+    윗줄: 제목 · 지금 뷰포트에서 고른 것(실시간) · [선택하기] · 전체 선택 취소
+    아랫줄: 넣은 대상 칩 (이름 누르면 뷰포트에서 선택, ✕ 누르면 빼기)"""
+    changed = QtCore.Signal()
+
+    def __init__(self, win, title):
+        super().__init__()
+        self.win = win
+        self.engine = win.engine
+        self.items = []   # [(이름, 핸들, 종류, 부품 수)]
+        self.setObjectName("box")
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(10, 7, 8, 8)
+        v.setSpacing(6)
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(label(title, bold=True))
+        self.live = QtWidgets.QLabel()
+        self.live.setStyleSheet("color:%s;" % C["muted"])
+        top.addWidget(self.live, 1)
+        self.addBtn = QtWidgets.QPushButton("선택하기")
+        self.addBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.addBtn.setToolTip("지금 뷰포트에서 고른 오브젝트나 그룹을 대상에 넣습니다. 여러 번 누르면 계속 더해집니다.")
+        self.addBtn.setStyleSheet("QPushButton{background:%s;color:#1E1E1E;border:none;font-weight:bold;padding:5px 14px;} QPushButton:disabled{background:#6B7440;color:#2A2A2A;}" % C["lime"])
+        self.addBtn.clicked.connect(self.add_current)
+        top.addWidget(self.addBtn)
+        self.clearBtn = QtWidgets.QPushButton("전체 선택 취소")
+        self.clearBtn.setObjectName("link")
+        self.clearBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.clearBtn.clicked.connect(self.clear)
+        top.addWidget(self.clearBtn)
+        v.addLayout(top)
+        self.chipRow = QtWidgets.QHBoxLayout()
+        self.chipRow.setSpacing(6)
+        v.addLayout(self.chipRow)
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.last_sel = None
+        self.rebuild()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.poll()
+        self.timer.start(700)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self.timer.stop()
+
+    @staticmethod
+    def describe(it):
+        name, h, kind, n = it
+        return ("그룹 %s · 부품 %d" % (name, n)) if kind == "g" else name
+
+    def poll(self):
+        try:
+            sel = self.engine.sel_list() if self.engine.ok else (self.last_sel or self.engine.sel_list())
+        except Exception:
+            sel = []
+        self.last_sel = sel
+        have = {it[1] for it in self.items}
+        new = [x for x in sel if x[1] not in have]
+        if not sel:
+            self.live.setText("뷰포트에서 오브젝트나 그룹을 고르세요")
+        else:
+            names = ", ".join(self.describe(x) for x in sel[:3]) + (" 외 %d개" % (len(sel) - 3) if len(sel) > 3 else "")
+            self.live.setText("지금 고른 것: <span style='color:%s'>%s</span>%s" % (C["text"], names, "" if new else " · 이미 넣음"))
+        self.addBtn.setEnabled(bool(new))
+
+    def add_current(self):
+        sel = self.engine.sel_list()
+        have = {it[1] for it in self.items}
+        new = [x for x in sel if x[1] not in have]
+        if not new:
+            self.win.say("새로 넣을 것이 없습니다. 뷰포트에서 다른 오브젝트나 그룹을 고르세요.", log=False)
+            return
+        self.items += new
+        self.rebuild()
+        names = ", ".join(("%s 그룹" % x[0]) if x[2] == "g" else ("%s 오브젝트" % x[0]) for x in new)
+        n = sum(x[3] for x in new)
+        self.win.say("%s 이(가) 선택되었습니다 (부품 %d개). 대상 %d개 · 부품 %d개" % (names, n, len(self.items), self.count()), "정보", "대상")
+        self.changed.emit()
+        self.poll()
+
+    def remove(self, h):
+        it = next((x for x in self.items if x[1] == h), None)
+        self.items = [x for x in self.items if x[1] != h]
+        self.rebuild()
+        if it:
+            self.win.say("%s 을(를) 대상에서 뺐습니다." % it[0], log=False)
+        self.changed.emit()
+        self.poll()
+
+    def clear(self):
+        if not self.items:
+            return
+        self.items = []
+        self.rebuild()
+        self.win.say("대상을 모두 비웠습니다.", log=False)
+        self.changed.emit()
+        self.poll()
+
+    def focus(self, h):
+        self.engine.select_handles([h])
+
+    def count(self):
+        return sum(x[3] for x in self.items)
+
+    def handles(self):
+        alive = set(self.engine.alive([x[1] for x in self.items]))
+        gone = [x for x in self.items if x[1] not in alive]
+        if gone:
+            self.items = [x for x in self.items if x[1] in alive]
+            self.rebuild()
+            self.win.say("장면에서 사라진 대상을 뺐습니다: " + ", ".join(x[0] for x in gone), "경고", "대상")
+        return [x[1] for x in self.items]
+
+    def rebuild(self):
+        while self.chipRow.count():
+            w = self.chipRow.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        if not self.items:
+            l = label("아직 넣은 대상이 없습니다 — 뷰포트에서 고르고 '선택하기'를 누르세요.", muted=True)
+            self.chipRow.addWidget(l)
+        for it in self.items:
+            name, h, kind, n = it
+            fr = QtWidgets.QFrame()
+            fr.setObjectName("tchip")
+            fr.setStyleSheet("QFrame#tchip{background:%s;border:1px solid %s;border-radius:3px;}" % (C["chip"], C["lime"]))
+            hl = QtWidgets.QHBoxLayout(fr)
+            hl.setContentsMargins(8, 1, 2, 1)
+            hl.setSpacing(2)
+            nb = QtWidgets.QPushButton(("▣ " if kind == "g" else "● ") + name + ("  %d" % n if kind == "g" else ""))
+            nb.setObjectName("link")
+            nb.setStyleSheet("QPushButton#link{color:%s;padding:2px 2px;}" % C["text"])
+            nb.setCursor(QtCore.Qt.PointingHandCursor)
+            nb.setToolTip(("그룹 · 부품 %d개" % n if kind == "g" else "오브젝트") + "\n누르면 뷰포트에서 선택합니다.")
+            nb.clicked.connect(lambda _=False, h=h: self.focus(h))
+            xb = QtWidgets.QPushButton("✕")
+            xb.setObjectName("link")
+            xb.setStyleSheet("QPushButton#link{color:%s;padding:2px 6px;} QPushButton#link:hover{color:%s;}" % (C["muted"], C["err"]))
+            xb.setCursor(QtCore.Qt.PointingHandCursor)
+            xb.setToolTip("대상에서 빼기")
+            xb.clicked.connect(lambda _=False, h=h: self.remove(h))
+            hl.addWidget(nb)
+            hl.addWidget(xb)
+            self.chipRow.addWidget(fr)
+        self.chipRow.addStretch(1)
+        if self.items:
+            t = label("합계 %d개 · 부품 %d" % (len(self.items), self.count()), muted=True)
+            self.chipRow.addWidget(t)
+        self.clearBtn.setEnabled(bool(self.items))
+
+
 # --------------------------------------------------------------------------
 # 1) 프리셋 홈
 # --------------------------------------------------------------------------
@@ -650,7 +829,6 @@ class HomePage(QtWidgets.QWidget):
         self.pix = win.pix
         self.favs = load_favs()
         self.cur = None
-        self.target_n = 0
         h = QtWidgets.QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
@@ -664,37 +842,20 @@ class HomePage(QtWidgets.QWidget):
         v.setContentsMargins(14, 12, 8, 0)
         v.setSpacing(9)
 
-        # 1. 대상 줄
-        bar = QtWidgets.QFrame()
-        bar.setObjectName("box")
-        b = QtWidgets.QHBoxLayout(bar)
-        b.setContentsMargins(10, 6, 8, 6)
-        b.setSpacing(8)
-        b.addWidget(label("1. 오브젝트나 그룹을 선택하세요.", bold=True))
-        self.objChip = QtWidgets.QLabel()
-        b.addWidget(self.objChip)
-        for t in ("카메라", "조명"):
-            c = QtWidgets.QLabel("<span style='color:%s'>●</span> %s <b>그대로</b>" % (C["dim"], t))
-            c.setStyleSheet("background:%s;border-radius:3px;padding:3px 8px;" % C["chip"])
-            c.setToolTip("카메라·조명 자동 생성은 " + NEXT)
-            b.addWidget(c)
-        b.addSpacing(6)
-        b.addWidget(label("묶음 기준", muted=True))
-        self.groupMode = Segmented(["오브젝트별", "그룹 단위"], disabled=(1,), tips={1: "그룹 단위는 " + NEXT + " 지금은 그룹 안 부품이 하나씩 움직입니다."})
-        b.addWidget(self.groupMode)
-        b.addStretch(1)
-        sel = QtWidgets.QPushButton("선택")
-        sel.setCursor(QtCore.Qt.PointingHandCursor)
-        sel.setToolTip("지금 뷰포트에서 선택한 오브젝트나 그룹을 대상으로 잡습니다.")
-        sel.clicked.connect(self.refresh_target)
-        b.addWidget(sel)
-        v.addWidget(bar)
+        # 1. 대상
+        self.target = TargetBox(self.win, "1. 오브젝트나 그룹을 선택하세요.")
+        self.target.changed.connect(self.update_summary)
+        v.addWidget(self.target)
 
         # 2. 프리셋 줄
         r2 = QtWidgets.QHBoxLayout()
         r2.setSpacing(10)
         r2.addWidget(label("2. 프리셋", muted=True))
-        self.kind = Segmented(["풀프리셋 %d" % len(self.presets), "모션 42", "스테이지 16"], disabled=(1, 2))
+        self.motions = self.make_motions()
+        self.kind = Segmented(["풀프리셋 %d" % len(self.presets), "모션 %d" % len(self.motions), "씬스틸러 %d ›" % len(SCENES)])
+        self.kind.group.button(1).setToolTip("움직임 하나만 골라 쓰는 기본 모션입니다.")
+        self.kind.group.button(2).setToolTip("V-Ray 씬(스튜디오·공장·야외·제품·건축 뷰)은 씬스틸러에서 만듭니다.")
+        self.kind.changed.connect(self.kind_changed)
         r2.addWidget(self.kind)
         r2.addStretch(1)
         self.search = QtWidgets.QLineEdit()
@@ -768,6 +929,36 @@ class HomePage(QtWidgets.QWidget):
         v.addWidget(self.grid, 1)
         return w
 
+    def make_motions(self):
+        """풀프리셋의 움직임 종류마다 하나씩 → 기본 모션 목록"""
+        out, seen = [], set()
+        for p in self.presets:
+            if p["motion"] in seen:
+                continue
+            seen.add(p["motion"])
+            m = dict(p)
+            m["id"] = 1000 + len(out) + 1
+            m["name"] = p["motion"]
+            m["tag"] = "모션"
+            m["pop"] = ""
+            m["len"] = 120
+            m["desc"] = "움직임만 쓰는 기본 모션 · 예: %s" % p["name"]
+            self.pix[m["id"]] = self.pix.get(p["id"])
+            out.append(m)
+        return out
+
+    def kind_changed(self, i):
+        if i == 2:
+            self.kind.group.button(0).setChecked(True)
+            self.win.go(2)
+            return
+        for g in (self.catGroup, self.useGroup):
+            for b in g.buttons():
+                b.setEnabled(i == 0)
+        self.popDom.setEnabled(i == 0)
+        self.popInt.setEnabled(i == 0)
+        self.filter()
+
     # ---- 오른쪽 ----------------------------------------------------------
     def _side(self):
         fr = QtWidgets.QFrame()
@@ -808,15 +999,23 @@ class HomePage(QtWidgets.QWidget):
         self.pDesc.setWordWrap(True)
         self.pDesc.setStyleSheet("color:#C8C8C8;")
         v.addWidget(self.pDesc)
-        comp = QtWidgets.QHBoxLayout()
-        comp.setSpacing(5)
-        self.compLbls = []
-        for col, t in ((C["dim"], "카메라 0"), (C["dim"], "조명 0"), (C["lime"], "객체 1")):
-            l = QtWidgets.QLabel("<span style='color:%s'>●</span> %s" % (col, t))
-            l.setStyleSheet("background:%s;border-radius:3px;padding:2px 7px;" % C["chip"])
-            comp.addWidget(l)
-        comp.addStretch(1)
-        v.addLayout(comp)
+        made = QtWidgets.QFrame()
+        made.setObjectName("box")
+        ml = QtWidgets.QVBoxLayout(made)
+        ml.setContentsMargins(10, 6, 10, 6)
+        ml.setSpacing(2)
+        ml.addWidget(QtWidgets.QLabel("<span style='color:%s'>●</span> 만드는 것: 오브젝트 움직임 (키프레임)" % C["lime"]))
+        cam = QtWidgets.QHBoxLayout()
+        cam.addWidget(QtWidgets.QLabel("<span style='color:%s'>●</span> 카메라·조명: 지금 장면 것을 그대로 씀" % C["dim"]))
+        cam.addStretch(1)
+        go = QtWidgets.QPushButton("씬스틸러 ›")
+        go.setObjectName("link")
+        go.setCursor(QtCore.Qt.PointingHandCursor)
+        go.setToolTip("카메라·조명·바닥·배경은 씬스틸러에서 만듭니다.")
+        go.clicked.connect(lambda: self.win.go(2))
+        cam.addWidget(go)
+        ml.addLayout(cam)
+        v.addWidget(made)
         self.pMotion = label("", muted=True)
         v.addWidget(self.pMotion)
 
@@ -900,17 +1099,6 @@ class HomePage(QtWidgets.QWidget):
 
     # ---- 동작 ------------------------------------------------------------
     def refresh_target(self):
-        info = self.engine.sel_info()
-        n = int(info.get("count", "0") or 0)
-        self.target_n = n
-        if n == 0:
-            self.objChip.setText("<span style='color:%s'>●</span> 선택 없음" % C["warn"])
-            self.objChip.setToolTip("뷰포트에서 오브젝트나 그룹을 고른 뒤 '선택'을 누르세요.")
-        else:
-            self.objChip.setText("<span style='color:%s'>●</span> 객체 <b>%s</b> <span style='color:%s'>%d</span>" % (C["lime"], info.get("name", ""), C["muted"], n))
-            self.objChip.setToolTip("부품 %d개" % n)
-            write_log("정보", "대상", "%s · 부품 %d개 선택 · 묶음 기준: 오브젝트별" % (info.get("name", ""), n))
-        self.objChip.setStyleSheet("background:%s;border-radius:3px;padding:3px 8px;" % C["chip"])
         self.update_summary()
 
     def filter(self, *a):
@@ -921,7 +1109,12 @@ class HomePage(QtWidgets.QWidget):
         q = self.search.text().strip()
         dom, intl = self.popDom.isChecked(), self.popInt.isChecked()
         rows = []
-        for p in self.presets:
+        motion_mode = self.kind.group.checkedId() == 1
+        for p in (self.motions if motion_mode else self.presets):
+            if motion_mode:
+                if not q or q in p["name"] or q in p["desc"]:
+                    rows.append(p)
+                continue
             if cat == "★ 즐겨찾기":
                 if p["id"] not in self.favs:
                     continue
@@ -1021,10 +1214,10 @@ class HomePage(QtWidgets.QWidget):
     def update_summary(self):
         if not self.cur:
             return
-        self.summary.setText("부품 %d개 · %df · %s" % (self.target_n, self.kLen.value(), self.cur["motion"]))
-        on = self.target_n > 0 or not IN_MAX
-        self.applyBtn.setEnabled(on)
-        self.applyBtn.setToolTip("" if on else "먼저 뷰포트에서 대상을 고르고 '선택'을 누르세요.")
+        n = self.target.count()
+        self.summary.setText("부품 %d개 · %df · %s" % (n, self.kLen.value(), self.cur["motion"]) if n else "대상 없음 · 1. 에서 '선택하기'를 누르세요")
+        self.applyBtn.setEnabled(n > 0)
+        self.applyBtn.setToolTip("" if n else "먼저 뷰포트에서 고르고 1. 의 '선택하기'를 누르세요.")
 
     def params(self):
         """프리셋 기본값 + 간단 조절 → 엔진 값 문자열"""
@@ -1060,9 +1253,13 @@ class HomePage(QtWidgets.QWidget):
     def apply(self):
         if not self.cur:
             return
-        self.refresh_target()
-        if IN_MAX and self.target_n == 0:
-            self.win.say("먼저 뷰포트에서 오브젝트나 그룹을 선택하세요.", "경고", "대상")
+        hs = self.target.handles()
+        if not hs:
+            self.win.say("먼저 뷰포트에서 고르고 1. 의 '선택하기'를 누르세요.", "경고", "대상")
+            self.update_summary()
+            return
+        if self.engine.select_handles(hs) == 0:
+            self.win.say("대상 안에 움직일 수 있는 부품이 없습니다.", "경고", "대상")
             return
         ps, total = self.params()
         t0 = datetime.datetime.now()
@@ -1748,7 +1945,520 @@ class EditorPage(QtWidgets.QWidget):
 
 
 # --------------------------------------------------------------------------
-# 3) 로그 창
+# 3) 씬스틸러 — V-Ray 씬 프리셋
+#   빛: (종류, 방위각°, 높이각°, 거리배수, 크기배수, 세기, 색온도K, 이름)
+#      방위각 0° = 카메라 쪽(정면), 90° = 오른쪽.  거리·크기는 대상 반지름 기준
+#   카메라: (방위각, 높이각, 초점거리mm, 거리배수)
+#   바닥: (종류 cyc|plane|none, 색, 반사 0~255, 광택 0~1)
+#   환경: ("bg", 색) | ("sun", 방위각, 높이각, 세기) | ("dome", 세기)
+# --------------------------------------------------------------------------
+SCENES = [
+    dict(id=1, name="화이트 스튜디오", cat="스튜디오", mood=("#F2F2F2", "#D8D8D8"), desc="흰 무한 배경 + 소프트박스 3점 조명. 가장 기본이 되는 제품 컷.",
+         lights=[("plane", -40, 35, 3.0, 1.2, 6, 5600, "키"), ("plane", 55, 20, 3.2, 1.4, 2.5, 5600, "필"), ("plane", 170, 45, 3.0, 0.8, 7, 6000, "림"), ("plane", 0, 88, 3.2, 1.6, 2, 5600, "탑")],
+         cam=(-20, 12, 85, 1.0), floor=("cyc", (225, 225, 225), 10, 0.6), env=("bg", (235, 235, 235))),
+    dict(id=2, name="블랙 스튜디오", cat="스튜디오", mood=("#141414", "#2A2A2A"), desc="검은 배경에 양옆 테두리 빛. 윤곽이 또렷한 고급 컷.",
+         lights=[("plane", 120, 15, 2.6, 0.5, 10, 6200, "림 오른쪽"), ("plane", -120, 15, 2.6, 0.5, 10, 6200, "림 왼쪽"), ("plane", 0, 70, 3.0, 1.0, 2.5, 5600, "탑")],
+         cam=(-15, 8, 100, 1.0), floor=("plane", (6, 6, 6), 140, 0.85), env=("bg", (5, 5, 5))),
+    dict(id=3, name="그레이 무한배경", cat="스튜디오", mood=("#9A9A9A", "#6E6E6E"), desc="중간 회색 무한 배경. 색이 있는 제품도 무난하게.",
+         lights=[("plane", -35, 40, 3.0, 1.3, 5, 5400, "키"), ("plane", 60, 25, 3.2, 1.3, 2, 5600, "필"), ("plane", 180, 40, 3.0, 0.8, 6, 6000, "림")],
+         cam=(-25, 14, 70, 1.0), floor=("cyc", (120, 120, 120), 15, 0.6), env=("bg", (120, 120, 120))),
+    dict(id=4, name="파스텔 컬러 스튜디오", cat="스튜디오", mood=("#F6C9D6", "#C9DDF6"), desc="파스텔 배경과 색 조명. SNS·뷰티 느낌.",
+         lights=[("plane", -45, 35, 3.0, 1.2, 5, 4800, "키 따뜻"), ("plane", 60, 20, 3.0, 1.2, 3, 9000, "필 차가움"), ("plane", 180, 40, 3.0, 0.8, 5, 6500, "림")],
+         cam=(-20, 10, 70, 1.0), floor=("cyc", (240, 205, 215), 8, 0.6), env=("bg", (240, 210, 220))),
+    dict(id=5, name="럭셔리 스포트", cat="분위기", mood=("#0C0C0C", "#3A2E1C"), desc="위에서 떨어지는 좁은 빛 하나. 어둠 속 주인공 연출.",
+         lights=[("plane", 0, 80, 2.4, 0.35, 18, 3600, "스포트"), ("plane", 180, 20, 3.0, 0.4, 4, 4200, "림")],
+         cam=(-10, 6, 100, 1.05), floor=("plane", (10, 9, 8), 90, 0.8), env=("bg", (3, 3, 3))),
+    dict(id=6, name="반사 바닥 쇼룸", cat="스튜디오", mood=("#1C1C1C", "#5A5A5A"), desc="거울 같은 검은 바닥 + 긴 띠 조명. 자동차·가전 쇼룸.",
+         lights=[("plane", -70, 25, 3.0, 0.25, 12, 6500, "띠 왼쪽"), ("plane", 70, 25, 3.0, 0.25, 12, 6500, "띠 오른쪽"), ("plane", 0, 85, 3.2, 1.8, 2, 6000, "천장")],
+         cam=(-30, 8, 50, 1.0), floor=("plane", (8, 8, 8), 200, 0.95), env=("bg", (10, 10, 10))),
+    dict(id=7, name="공장", cat="산업", mood=("#4B5560", "#22272C"), desc="천장 형광등 줄 조명과 콘크리트 바닥. 차가운 공장 분위기.",
+         lights=[("plane", -60, 75, 3.6, 0.15, 7, 6800, "천장등 1"), ("plane", 0, 80, 3.6, 0.15, 7, 6800, "천장등 2"), ("plane", 60, 75, 3.6, 0.15, 7, 6800, "천장등 3"),
+                 ("plane", 150, 20, 4.0, 1.2, 2, 7500, "창 빛")],
+         cam=(-35, 12, 35, 1.1), floor=("plane", (95, 95, 92), 25, 0.55), env=("bg", (40, 44, 48))),
+    dict(id=8, name="작업장 · 창고", cat="산업", mood=("#6B4E2E", "#1E1A16"), desc="옆 창으로 들어오는 따뜻한 빛과 어두운 실내.",
+         lights=[("plane", -90, 30, 4.0, 1.8, 8, 4300, "옆 창"), ("plane", 0, 80, 3.6, 0.2, 3, 5000, "천장등"), ("dome", 0, 0, 0, 0, 0.3, 6500, "실내 반사")],
+         cam=(-20, 10, 35, 1.1), floor=("plane", (70, 62, 55), 15, 0.5), env=("bg", (25, 22, 20))),
+    dict(id=9, name="야외 한낮", cat="야외", mood=("#7DB7E8", "#E9E2CF"), desc="높은 해와 맑은 하늘. 건물·제품 야외 컷.",
+         lights=[], cam=(-30, 10, 35, 1.2), floor=("plane", (150, 150, 145), 10, 0.5), env=("sun", 45, 60, 0.04)),
+    dict(id=10, name="골든아워", cat="야외", mood=("#F2A65A", "#5A3B5E"), desc="낮게 깔린 노을빛과 긴 그림자.",
+         lights=[], cam=(-25, 6, 50, 1.2), floor=("plane", (130, 120, 105), 10, 0.5), env=("sun", 120, 8, 0.05)),
+    dict(id=11, name="흐린 날 소프트", cat="야외", mood=("#C9CED3", "#9BA3AA"), desc="그림자가 부드러운 흐린 하늘 빛.",
+         lights=[("dome", 0, 0, 0, 0, 1.0, 7000, "하늘")], cam=(-25, 10, 50, 1.1), floor=("plane", (140, 140, 140), 8, 0.5), env=("bg", (200, 205, 210))),
+    dict(id=12, name="야간 네온", cat="분위기", mood=("#2B0F3A", "#0F2D3A"), desc="어두운 밤, 분홍·청록 네온 테두리 빛.",
+         lights=[("plane", 110, 20, 2.6, 0.3, 14, 0, "네온 분홍"), ("plane", -110, 20, 2.6, 0.3, 14, 0, "네온 청록"), ("plane", 0, 75, 3.0, 0.8, 1.5, 9000, "탑")],
+         cam=(-15, 6, 60, 1.0), floor=("plane", (6, 6, 8), 150, 0.8), env=("bg", (4, 3, 8)), neon=True),
+    dict(id=13, name="상세페이지 화이트", cat="제품 뷰", mood=("#FFFFFF", "#EDEDED"), desc="그림자 옅은 흰 배경. 쇼핑몰 상세페이지용 정면 컷.",
+         lights=[("plane", 0, 80, 3.0, 2.0, 5, 5600, "탑"), ("plane", -80, 20, 3.0, 1.5, 3, 5600, "왼쪽"), ("plane", 80, 20, 3.0, 1.5, 3, 5600, "오른쪽"), ("plane", 0, 10, 3.0, 1.5, 2, 5600, "정면")],
+         cam=(0, 5, 100, 1.0), floor=("cyc", (245, 245, 245), 0, 0.5), env=("bg", (255, 255, 255))),
+    dict(id=14, name="제품 히어로 다크", cat="제품 뷰", mood=("#1A1A1A", "#3F4A1E"), desc="낮은 앵글 + 키 하나 + 양쪽 띠 테두리. 광고 메인 컷.",
+         lights=[("plane", -45, 30, 2.8, 0.9, 7, 5200, "키"), ("plane", 140, 10, 2.6, 0.2, 12, 6500, "띠 오른쪽"), ("plane", -140, 10, 2.6, 0.2, 12, 6500, "띠 왼쪽")],
+         cam=(-25, -3, 70, 0.95), floor=("plane", (10, 10, 10), 120, 0.8), env=("bg", (8, 8, 8))),
+    dict(id=15, name="건축 외관 오후", cat="건축 뷰", mood=("#8FB9DE", "#C9B58F"), desc="오후 3/4 햇빛 + 낮은 광각 카메라. 건물 외관 기본 뷰.",
+         lights=[], cam=(-40, 4, 24, 1.6), floor=("plane", (120, 118, 110), 8, 0.5), env=("sun", 60, 35, 0.04)),
+    dict(id=16, name="인테리어 낮", cat="건축 뷰", mood=("#E9DCC6", "#9B8B74"), desc="창으로 드는 햇빛 + 하늘 반사. 눈높이 광각 실내 뷰.",
+         lights=[("plane", 90, 25, 3.0, 2.0, 6, 5800, "창"), ("dome", 0, 0, 0, 0, 0.4, 7000, "하늘 반사")],
+         cam=(-20, 2, 20, 0.9), floor=("plane", (150, 125, 95), 30, 0.7), env=("bg", (220, 228, 235))),
+]
+SCENE_CATS = ["스튜디오", "제품 뷰", "건축 뷰", "야외", "산업", "분위기"]
+
+
+def _sph(c, az, el, dist):
+    a, e = math.radians(az), math.radians(el)
+    return (c[0] + dist * math.cos(e) * math.sin(a), c[1] - dist * math.cos(e) * math.cos(a), c[2] + dist * math.sin(e))
+
+
+def cyc_mesh(c, r, zmin, cam_az):
+    """카메라 반대편에 서는 무한 배경(바닥 → 곡면 → 벽). (꼭짓점 목록, 면 목록) 1부터 시작"""
+    rad, depth, wall, half = r * 2.0, r * 5.0, r * 6.0, r * 7.0
+    prof = [(-depth, 0.0)]  # (앞뒤 거리, 높이) : +쪽이 벽
+    back = r * 3.0
+    prof.append((back - rad, 0.0))
+    for i in range(1, 9):
+        t = math.radians(90.0 * i / 8)
+        prof.append((back - rad + rad * math.sin(t), rad - rad * math.cos(t)))
+    prof.append((back, wall))
+    a = math.radians(cam_az + 180.0)   # 벽은 카메라 반대쪽
+    fx, fy = math.sin(a), -math.cos(a)   # 벽 방향
+    sx, sy = math.cos(a), math.sin(a)    # 옆 방향
+    verts = []
+    for d, h in prof:
+        for side in (-half, half):
+            verts.append((c[0] + fx * d + sx * side, c[1] + fy * d + sy * side, zmin + h))
+    faces = []
+    for i in range(len(prof) - 1):
+        a0, a1, b0, b1 = 2 * i + 1, 2 * i + 2, 2 * i + 3, 2 * i + 4
+        faces.append((a0, b0, b1))
+        faces.append((a0, b1, a1))
+    return verts, faces
+
+
+class SceneEngine(object):
+    """씬스틸러 → SIMOri.ms 의 SIMOri_sc* 함수"""
+
+    def __init__(self, engine):
+        self.e = engine
+        self.fake_n = 0
+
+    def has_vray(self):
+        return bool(rt.SIMOri_scHasVRay()) if self.e.ok else True
+
+    def bbox(self):
+        if not self.e.ok:
+            return (-30, -30, 0, 30, 30, 80), 1
+        s = str(rt.SIMOri_scBBox())
+        if not s:
+            return None, 0
+        v = [float(x) for x in s.split(",")]
+        return tuple(v[:6]), int(v[6])
+
+    def clear(self):
+        if not self.e.ok:
+            n, self.fake_n = self.fake_n, 0
+            return n
+        return int(str(rt.SIMOri_scClear()) or 0)
+
+    def build(self, sc, opt):
+        """opt: bright, kelvin, dist, height, refl, cam, floor, env, view"""
+        box, n = self.bbox()
+        if box is None:
+            box = (-50, -50, 0, 50, 50, 100)
+        c = ((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2)
+        r = max(1.0, max(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2.0)
+        zmin = box[2]
+        made = {"light": 0, "cam": 0, "floor": 0, "env": ""}
+        if not self.e.ok:
+            made["light"] = len(sc["lights"]) + (1 if sc["env"][0] == "sun" else 0)
+            made["cam"] = 1 if opt["cam"] else 0
+            made["floor"] = 1 if opt["floor"] and sc["floor"][0] != "none" else 0
+            made["env"] = {"bg": "배경색", "sun": "태양+하늘"}.get(sc["env"][0], "") if opt["env"] else ""
+            self.fake_n = made["light"] + made["cam"] + made["floor"]
+            return made
+        P = lambda t: rt.Point3(float(t[0]), float(t[1]), float(t[2]))
+        tgt = P(c)
+        neon = [(255, 60, 180), (40, 230, 220)]
+        for i, (kind, az, el, df, sf, mult, k, nm) in enumerate(sc["lights"]):
+            kk = 0 if k == 0 else max(1500, min(25000, k + opt["kelvin"]))
+            pos = _sph(c, az, el, r * df)
+            rt.SIMOri_scLight(kind, P(pos), tgt, float(mult * opt["bright"]), float(kk), float(r * sf), float(r * sf * (3.0 if sf < 0.4 else 1.0)), nm)
+            made["light"] += 1
+        if sc.get("neon"):
+            # 네온 두 개는 색을 직접 준다
+            rt.execute('(local ls = for o in (SIMOri_scNodes()) where (findString o.name "네온") != undefined collect o; '
+                       'cs = #(color %d %d %d, color %d %d %d); for i = 1 to ls.count do (try (ls[i].color_mode = 0; ls[i].color = cs[amin i 2]) catch ()))' % (neon[0] + neon[1]))
+        if opt["env"]:
+            env = sc["env"]
+            if env[0] == "bg":
+                rt.SIMOri_scBackground(rt.Color(*env[1]))
+                made["env"] = "배경색"
+            elif env[0] == "sun":
+                rt.SIMOri_scSun(P(_sph(c, env[1], env[2], r * 30)), tgt, float(env[3] * opt["bright"]))
+                made["env"] = "태양+하늘"
+                made["light"] += 1
+        if opt["floor"] and sc["floor"][0] != "none":
+            kind, col, refl, gloss = sc["floor"]
+            refl = min(255, int(refl * opt["refl"]))
+            if kind == "cyc":
+                verts, faces = cyc_mesh(c, r, zmin, sc["cam"][0])
+            else:
+                s = r * 40
+                verts = [(c[0] - s, c[1] - s, zmin), (c[0] + s, c[1] - s, zmin), (c[0] + s, c[1] + s, zmin), (c[0] - s, c[1] + s, zmin)]
+                faces = [(1, 2, 3), (1, 3, 4)]
+            rt.SIMOri_scMesh("바닥" if kind == "plane" else "무한배경", [P(v) for v in verts], [P(f) for f in faces], rt.Color(*col), float(refl), float(gloss))
+            made["floor"] = 1
+        if opt["cam"]:
+            az, el, focal, df = sc["cam"]
+            el = el + opt["height"]
+            fov = math.degrees(2 * math.atan(36.0 / (2 * focal)))
+            dist = r * 1.25 / math.tan(math.radians(fov / 2)) * df * opt["dist"]
+            ct = (c[0], c[1], zmin + (c[2] - zmin) * 0.9)
+            rt.SIMOri_scCamera(P(_sph(ct, az, el, dist)), P(ct), float(fov), bool(opt["view"]))
+            made["cam"] = 1
+        rt.redrawViews()
+        return made
+
+
+class SceneDelegate(QtWidgets.QStyledItemDelegate):
+    """씬 카드: 분위기 색 + 위에서 본 조명 배치 그림"""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+
+    def sizeHint(self, option, index):
+        return self.view.gridSize()
+
+    def paint(self, p, option, index):
+        sc = index.data(ROLE_P)
+        if not sc:
+            return
+        g = self.view.gridSize()
+        r = QtCore.QRect(option.rect.left() + GAP // 2, option.rect.top() + GAP // 2, g.width() - GAP, g.height() - GAP)
+        on = bool(option.state & QtWidgets.QStyle.State_Selected)
+        hover = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+        p.save()
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.setPen(QtGui.QPen(QtGui.QColor(C["lime"]), 2) if on else QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(C["cardOn"] if (on or hover) else C["card"]))
+        p.drawRoundedRect(QtCore.QRectF(r).adjusted(1, 1, -1, -1), 3, 3)
+        img = QtCore.QRectF(r.left() + 5, r.top() + 5, r.width() - 10, int((r.width() - 10) * 0.5))
+        grad = QtGui.QLinearGradient(img.topLeft(), img.bottomLeft())
+        grad.setColorAt(0, QtGui.QColor(sc["mood"][0]))
+        grad.setColorAt(1, QtGui.QColor(sc["mood"][1]))
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(img, 2, 2)
+        p.fillPath(path, grad)
+        p.setClipPath(path)
+        # 바닥
+        fy = img.top() + img.height() * 0.68
+        dark = QtGui.QColor(sc["mood"][1]).lightness() < 110
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(255, 255, 255, 30) if dark else QtGui.QColor(0, 0, 0, 25))
+        p.drawRect(QtCore.QRectF(img.left(), fy, img.width(), img.bottom() - fy))
+        # 대상
+        cx, cy = img.center().x(), fy
+        p.setBrush(QtGui.QColor(30, 30, 30) if not dark else QtGui.QColor(200, 200, 200))
+        p.drawRoundedRect(QtCore.QRectF(cx - 9, cy - 30, 18, 30), 3, 3)
+        p.setBrush(QtGui.QColor(C["lime"]))
+        p.drawRect(QtCore.QRectF(cx - 9, cy - 18, 18, 2.5))
+        # 조명 (정면에서 본 위치)
+        for kind, az, el, df, sf, mult, k, nm in sc["lights"]:
+            if kind == "dome":
+                continue
+            x = cx + math.sin(math.radians(az)) * img.width() * 0.38
+            y = max(img.top() + 8, cy - 30 - math.sin(math.radians(el)) * img.height() * 0.42)
+            col = QtGui.QColor("#FFF2B0") if k and k < 5000 else QtGui.QColor("#FFFFFF")
+            if k == 0:
+                col = QtGui.QColor("#FF5ABE") if az > 0 else QtGui.QColor("#3FE6DC")
+            p.setBrush(col)
+            w = max(6, min(26, sf * 14))
+            p.drawRoundedRect(QtCore.QRectF(x - w / 2, y - 3, w, 6), 2, 2)
+        if sc["env"][0] == "sun":
+            x = cx + math.sin(math.radians(sc["env"][1])) * img.width() * 0.4
+            y = img.top() + img.height() * (0.65 - 0.55 * math.sin(math.radians(sc["env"][2])))
+            p.setBrush(QtGui.QColor("#FFE38A"))
+            p.drawEllipse(QtCore.QPointF(x, y), 8, 8)
+        p.setClipping(False)
+        fs = QtGui.QFont(option.font)
+        fms = QtGui.QFontMetrics(fs)
+        p.setFont(fs)
+        tag = QtCore.QRectF(img.left() + 4, img.top() + 4, fms.horizontalAdvance(sc["cat"]) + 10, fms.height() + 2)
+        p.setBrush(QtGui.QColor(0, 0, 0, 140))
+        p.drawRoundedRect(tag, 2, 2)
+        p.setPen(QtGui.QColor("#EDEDED"))
+        p.drawText(tag, QtCore.Qt.AlignCenter, sc["cat"])
+        if on:
+            cc = QtCore.QRectF(img.right() - 26, img.bottom() - 26, 22, 22)
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(QtGui.QColor(C["lime"]))
+            p.drawEllipse(cc)
+            p.setPen(QtGui.QPen(QtGui.QColor("#1E1E1E"), 2.2))
+            p.drawPolyline([QtCore.QPointF(cc.left() + 6, cc.center().y()), QtCore.QPointF(cc.left() + 10, cc.bottom() - 7), QtCore.QPointF(cc.right() - 5, cc.top() + 7)])
+        fn = QtGui.QFont(option.font)
+        fn.setBold(True)
+        fmn = QtGui.QFontMetrics(fn)
+        y = int(img.bottom()) + 7
+        p.setFont(fn)
+        p.setPen(QtGui.QColor(C["text"]))
+        nl = len(sc["lights"]) + (1 if sc["env"][0] == "sun" else 0)
+        info = "조명 %d" % nl
+        iw = fms.horizontalAdvance(info)
+        p.drawText(QtCore.QRect(r.left() + 8, y, r.width() - 22 - iw, fmn.height()), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
+                   fmn.elidedText(sc["name"], QtCore.Qt.ElideRight, r.width() - 22 - iw))
+        p.setFont(fs)
+        p.setPen(QtGui.QColor(C["muted"]))
+        p.drawText(QtCore.QRect(r.right() - 8 - iw, y, iw, fmn.height()), QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, info)
+        p.restore()
+
+
+class SceneGrid(Grid):
+    def __init__(self):
+        super().__init__({}, set())
+        self.setItemDelegate(SceneDelegate(self))
+
+    def relayout(self):
+        w = self.viewport().width() - 2
+        cw = max(170, w // self.COLS)
+        fn = QtGui.QFont(self.font())
+        fn.setBold(True)
+        size = QtCore.QSize(cw, 5 + int((cw - GAP - 10) * 0.5) + 7 + QtGui.QFontMetrics(fn).height() + 9 + GAP)
+        if size != self._last:
+            self._last = size
+            self.setGridSize(size)
+
+
+class ScenePage(QtWidgets.QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.se = SceneEngine(win.engine)
+        self.cur = None
+        h = QtWidgets.QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        h.addWidget(self._main(), 1)
+        h.addWidget(self._side())
+
+    def _main(self):
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        v.setContentsMargins(14, 12, 8, 0)
+        v.setSpacing(9)
+        self.target = TargetBox(self.win, "1. 씬을 맞출 오브젝트나 그룹을 선택하세요.")
+        self.target.changed.connect(self.refresh_target)
+        v.addWidget(self.target)
+        info = QtWidgets.QHBoxLayout()
+        self.objChip = label("", muted=True)
+        info.addWidget(self.objChip)
+        info.addStretch(1)
+        self.vrayChip = QtWidgets.QLabel()
+        info.addWidget(self.vrayChip)
+        v.addLayout(info)
+
+        r2 = QtWidgets.QHBoxLayout()
+        r2.setSpacing(6)
+        r2.addWidget(label("2. 씬", muted=True))
+        self.catGroup = QtWidgets.QButtonGroup(self)
+        for i, name in enumerate(["전체"] + SCENE_CATS):
+            n = len(SCENES) if name == "전체" else sum(1 for s in SCENES if s["cat"] == name)
+            c = chip("%s %d" % (name, n))
+            c.setProperty("cat", name)
+            self.catGroup.addButton(c, i)
+            r2.addWidget(c)
+            if i == 0:
+                c.setChecked(True)
+        self.catGroup.idClicked.connect(self.filter)
+        r2.addStretch(1)
+        v.addLayout(r2)
+        self.grid = SceneGrid()
+        self.grid.currentItemChanged.connect(lambda cur, prev: self.pick(cur))
+        self.grid.itemDoubleClicked.connect(lambda it: self.build())
+        v.addWidget(self.grid, 1)
+        return w
+
+    def _side(self):
+        fr = QtWidgets.QFrame()
+        fr.setObjectName("side")
+        fr.setFixedWidth(330)
+        outer = QtWidgets.QVBoxLayout(fr)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        sc = QtWidgets.QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        inner = QtWidgets.QWidget()
+        inner.setObjectName("inner2")
+        inner.setStyleSheet("QWidget#inner2{background:%s;}" % C["bg"])
+        v = QtWidgets.QVBoxLayout(inner)
+        v.setContentsMargins(14, 12, 14, 14)
+        v.setSpacing(9)
+        self.pName = label("", bold=True, size=4)
+        v.addWidget(self.pName)
+        self.pDesc = QtWidgets.QLabel()
+        self.pDesc.setWordWrap(True)
+        self.pDesc.setStyleSheet("color:#C8C8C8;")
+        v.addWidget(self.pDesc)
+        self.pParts = label("", muted=True)
+        self.pParts.setWordWrap(True)
+        v.addWidget(self.pParts)
+        v.addSpacing(4)
+        v.addWidget(label("3. 간단 조절", bold=True))
+        self.kBright = Knob("밝기", "어둡게", "밝게", lambda x: "%d %%" % x, (30, 200), 100)
+        self.kTemp = Knob("색온도", "따뜻하게", "차갑게", lambda x: ("%+dK" % x) if x else "그대로", (-2000, 2000), 0)
+        self.kDist = Knob("카메라 거리", "가깝게", "멀게", lambda x: "%d %%" % x, (60, 170), 100)
+        self.kHeight = Knob("카메라 높이", "낮게", "높게", lambda x: ("%+d°" % x) if x else "그대로", (-15, 35), 0)
+        self.kRefl = Knob("바닥 반사", "없음", "거울", lambda x: "%d %%" % x, (0, 200), 100)
+        for k in (self.kBright, self.kTemp, self.kDist, self.kHeight, self.kRefl):
+            v.addWidget(k)
+        v.addSpacing(4)
+        v.addWidget(label("만들 것", bold=True))
+        box = QtWidgets.QFrame()
+        box.setObjectName("box")
+        bv = QtWidgets.QVBoxLayout(box)
+        bv.setContentsMargins(10, 8, 10, 8)
+        self.ckCam = QtWidgets.QCheckBox("카메라")
+        self.ckView = QtWidgets.QCheckBox("만든 뒤 뷰포트를 카메라로")
+        self.ckFloor = QtWidgets.QCheckBox("바닥 · 무한 배경")
+        self.ckEnv = QtWidgets.QCheckBox("배경색 · 하늘 (환경)")
+        self.ckReplace = QtWidgets.QCheckBox("먼저 만든 시모리 씬은 지우고 새로")
+        for c in (self.ckCam, self.ckView, self.ckFloor, self.ckEnv, self.ckReplace):
+            c.setChecked(True)
+            bv.addWidget(c)
+        self.ckView.setStyleSheet("margin-left:20px;")
+        self.ckCam.toggled.connect(self.ckView.setEnabled)
+        v.addWidget(box)
+        note = label("만든 것은 모두 레이어 'SIMOri_씬' 에 들어갑니다. 장면의 다른 오브젝트·재질은 건드리지 않습니다. 렌더 설정 자동 맞춤은 다음 버전.", muted=True)
+        note.setWordWrap(True)
+        v.addWidget(note)
+        v.addStretch(1)
+        sc.setWidget(inner)
+        outer.addWidget(sc, 1)
+        foot = QtWidgets.QFrame()
+        foot.setObjectName("foot")
+        fv = QtWidgets.QVBoxLayout(foot)
+        fv.setContentsMargins(14, 10, 14, 8)
+        fv.setSpacing(6)
+        self.summary = label("", muted=True)
+        fv.addWidget(self.summary)
+        self.buildBtn = QtWidgets.QPushButton("4. 씬 만들기")
+        self.buildBtn.setObjectName("apply")
+        self.buildBtn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.buildBtn.clicked.connect(self.build)
+        fv.addWidget(self.buildBtn)
+        row = QtWidgets.QHBoxLayout()
+        clr = QtWidgets.QPushButton("시모리 씬 지우기")
+        clr.setObjectName("link")
+        clr.setCursor(QtCore.Qt.PointingHandCursor)
+        clr.setToolTip("레이어 'SIMOri_씬' 의 조명·카메라·바닥을 지우고 배경을 원래대로 돌립니다.")
+        clr.clicked.connect(self.clear)
+        row.addWidget(clr)
+        row.addStretch(1)
+        fv.addLayout(row)
+        outer.addWidget(foot)
+        return fr
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.refresh_target()
+        if self.grid.count() == 0:
+            self.filter()
+
+    def refresh_target(self):
+        hs = self.target.handles()
+        if hs:
+            self.win.engine.select_handles(hs)
+        elif self.win.engine.ok:
+            rt.clearSelection()
+        box, n = self.se.bbox()
+        if box is None:
+            self.objChip.setText("장면에 형상이 없어 기본 크기로 만듭니다.")
+        else:
+            size = max(box[3] - box[0], box[4] - box[1], box[5] - box[2])
+            self.objChip.setText("%s 크기에 맞춰 만듭니다 · 오브젝트 %d개 · 크기 %.0f" % ("넣은 대상" if hs else "대상이 없어 장면 전체", n, size))
+        vr = self.se.has_vray()
+        self.vrayChip.setText("<span style='color:%s'>●</span> V-Ray %s" % (C["lime"] if vr else C["err"], "연결됨" if vr else "없음"))
+        self.buildBtn.setEnabled(vr)
+        self.buildBtn.setToolTip("" if vr else "V-Ray 가 설치·로드되어 있어야 합니다.")
+
+    def filter(self, *a):
+        b = self.catGroup.checkedButton()
+        cat = b.property("cat") if b else "전체"
+        keep = self.cur["id"] if self.cur else None
+        self.grid.setUpdatesEnabled(False)
+        self.grid.blockSignals(True)
+        self.grid.clear()
+        sel = 0
+        rows = [s for s in SCENES if cat == "전체" or s["cat"] == cat]
+        for i, s in enumerate(rows):
+            it = QtWidgets.QListWidgetItem()
+            it.setData(ROLE_P, s)
+            it.setToolTip("%s\n%s\n두 번 누르면 바로 만들기" % (s["name"], s["desc"]))
+            self.grid.addItem(it)
+            if s["id"] == keep:
+                sel = i
+        self.grid.blockSignals(False)
+        self.grid.scrollToTop()
+        self.grid.setUpdatesEnabled(True)
+        if rows:
+            self.grid.setCurrentRow(sel)
+            self.pick(self.grid.currentItem())
+
+    def pick(self, item):
+        if item is None:
+            return
+        s = item.data(ROLE_P)
+        self.cur = s
+        self.pName.setText("2. " + s["name"])
+        self.pDesc.setText(s["desc"])
+        nl = len(s["lights"]) + (1 if s["env"][0] == "sun" else 0)
+        floor = {"cyc": "무한 배경", "plane": "바닥", "none": "없음"}[s["floor"][0]]
+        env = {"bg": "배경색", "sun": "태양 + 하늘(VRaySky)"}[s["env"][0]]
+        lights = ", ".join(l[7] for l in s["lights"]) + (", 태양" if s["env"][0] == "sun" else "")
+        self.pParts.setText("조명 %d (%s)\n카메라 %dmm · %s · %s" % (nl, lights.strip(", "), s["cam"][2], floor, env))
+        self.summary.setText("조명 %d · 카메라 1 · %s · %s" % (nl, floor, env))
+
+    def opts(self):
+        return dict(bright=self.kBright.value() / 100.0, kelvin=self.kTemp.value(), dist=self.kDist.value() / 100.0,
+                    height=self.kHeight.value(), refl=self.kRefl.value() / 100.0, cam=self.ckCam.isChecked(),
+                    view=self.ckView.isChecked() and self.ckCam.isChecked(), floor=self.ckFloor.isChecked(), env=self.ckEnv.isChecked())
+
+    def build(self):
+        if not self.cur:
+            return
+        if not self.se.has_vray():
+            self.win.say("V-Ray 가 없어 씬을 만들 수 없습니다.", "경고", "씬")
+            return
+        t0 = datetime.datetime.now()
+        hs = self.target.handles()
+        if hs:
+            self.win.engine.select_handles(hs)
+        elif self.win.engine.ok:
+            rt.clearSelection()
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            removed = self.se.clear() if self.ckReplace.isChecked() else 0
+            made = self.se.build(self.cur, self.opts())
+        except Exception as e:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            self.win.say("씬 만들기 중 오류: %s" % e, "오류", "씬")
+            return
+        QtWidgets.QApplication.restoreOverrideCursor()
+        parts = ["조명 %d" % made["light"]]
+        if made["cam"]:
+            parts.append("카메라 1")
+        if made["floor"]:
+            parts.append("바닥")
+        if made["env"]:
+            parts.append(made["env"])
+        self.win.say("씬 '%s' 만들기 · %s (%.1fs)%s" % (self.cur["name"], ", ".join(parts), (datetime.datetime.now() - t0).total_seconds(),
+                                                    (" · 이전 씬 %d개 지움" % removed) if removed else ""), "정보", "씬")
+
+    def clear(self):
+        n = self.se.clear()
+        self.win.say("시모리 씬을 지웠습니다 (%d개) · 배경을 원래대로 돌렸습니다. Ctrl+Z 로 되살릴 수 있습니다." % n, "정보", "씬")
+
+
+# --------------------------------------------------------------------------
+# 4) 로그 창
 # --------------------------------------------------------------------------
 class LogWindow(QtWidgets.QWidget):
     def __init__(self, win):
@@ -1997,6 +2707,8 @@ class SIMOriWindow(QtWidgets.QWidget):
         self.editor = EditorPage(self)
         self.stack.addWidget(self.home)
         self.stack.addWidget(self.editor)
+        self.scene = ScenePage(self)
+        self.stack.addWidget(self.scene)
         self.home.refresh_target()
         self.home.filter()
         self.go(0)
@@ -2020,6 +2732,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         items = [
             ("프리셋", QtWidgets.QStyle.SP_FileDialogContentsView, 0),
             ("상세 편집", QtWidgets.QStyle.SP_FileDialogDetailedView, 1),
+            ("씬스틸러", QtWidgets.QStyle.SP_DesktopIcon, 2),
             ("내 프리셋", QtWidgets.QStyle.SP_DialogSaveButton, None),
             ("설정", QtWidgets.QStyle.SP_FileDialogInfoView, None),
         ]
@@ -2048,7 +2761,7 @@ class SIMOriWindow(QtWidgets.QWidget):
         b = self.railGroup.button(i)
         if b:
             b.setChecked(True)
-        self.setWindowTitle("SIMOri 시모리 - %s  v%s" % (["프리셋", "상세 편집"][i], VERSION))
+        self.setWindowTitle("SIMOri 시모리 - %s  v%s" % (["프리셋", "상세 편집", "씬스틸러"][i], VERSION))
 
     # ---- 새 버전 알림 줄 ----------------------------------------------------
     def _notice(self):
@@ -2220,8 +2933,15 @@ elif __name__ == "__main__":
             app.quit()
 
         def prep():
+            win.home.target.add_current()
+            win.scene.target.add_current()
             if page in ("1", "log"):
                 win.home.apply()
+            if page == "m":
+                win.home.kind.group.button(1).click()
+            if page == "2":
+                win.go(2)
+                win.scene.build()
             if page == "1":
                 win.go(1)
                 win.editor.ctrl["dist"].setValue(180)
