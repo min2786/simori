@@ -2590,7 +2590,7 @@ class ScenePage(QtWidgets.QWidget):
         self.set_live(None)
         o = self.opts()
         self.win.say("씬 '%s' 확정 · %d개를 레이어 '%s' 에 고정했습니다 (밝기 %d%%, 노출 보정 %+.1f, 흐림 %s)" % (
-            sc["name"], n, layer, o["bright"] * 100, -o["ev"], ("f/%.1f" % fnum_from_blur(o["blur"])) if o["blur"] else "없음"), "정보", "씬")
+            sc["name"], n, layer, o["bright"] * 100, self.kEv.value() / 10.0, ("f/%.1f" % fnum_from_blur(o["blur"])) if o["blur"] else "없음"), "정보", "씬")
 
     def clear(self):
         if self.live_scene is None:
