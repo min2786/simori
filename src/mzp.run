@@ -1,0 +1,5 @@
+name "SIMOri"
+description "SIMOri - SID MoGraph"
+version 1
+run "install.ms"
+drop "install.ms"
