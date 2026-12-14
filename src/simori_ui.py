@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() els
 if IN_MAX and not os.path.isfile(os.path.join(HERE, "presets.json")):
     # python.ExecuteFile 은 __file__ 을 주지 않을 수 있다 → 설치 폴더를 쓴다
     HERE = os.path.join(str(rt.getDir(rt.Name("userScripts"))), "SIMOri")
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 # Max 기본 회색 테마에 맞춘 색. 라임은 선택과 적용에만 쓴다.
 C = {
@@ -66,9 +66,14 @@ QSlider::groove:horizontal {{ height:4px; background:#353535; border-radius:2px;
 QSlider::sub-page:horizontal {{ background:{lime}; border-radius:2px; }}
 QSlider::handle:horizontal {{ background:#E6E6E6; width:14px; height:14px; margin:-6px 0; border-radius:7px; }}
 QScrollArea {{ border:none; background:transparent; }}
-QScrollBar:vertical {{ background:{bg}; width:10px; }}
+QScrollBar:vertical {{ background:{bg}; width:10px; margin:0; border:none; }}
+QScrollBar:horizontal {{ background:{bg}; height:10px; margin:0; border:none; }}
 QScrollBar::handle:vertical {{ background:#666; border-radius:4px; min-height:30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height:0; }}
+QScrollBar::handle:horizontal {{ background:#666; border-radius:4px; min-width:30px; }}
+QScrollBar::handle:hover {{ background:#7A7A7A; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background:{bg}; border:none; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; border:none; background:none; }}
+QScrollBar::up-arrow, QScrollBar::down-arrow, QScrollBar::left-arrow, QScrollBar::right-arrow {{ background:none; }}
 QToolTip {{ background:#2B2B2B; color:{text}; border:1px solid {line}; }}
 """.format(**C)
 
